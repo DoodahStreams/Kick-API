@@ -1,13 +1,12 @@
 /**
- * kick_bridge.js — Complete Fresh Kick Bridge & Choreographed Overlay
- *   - Bold Nameplates pinned ABOVE every character (scales with --avatar-scale)
- *   - Hard-stop frozenX guard so avatars never drift mid-action
+ * kick_bridge.js — Refreshed Kick Bridge & Choreographed Overlay
+ *   - Actions automatically post to Kick chat (set ACTION_CHAT_MESSAGES=0 to disable)
+ *   - Single bold nameplate pinned ABOVE every character (no duplicates)
+ *   - Hard-stop frozenX guard via lockAvatarAtX() so avatars never drift mid-action
  *   - Detailed Metallic SVG Flying Saucer (!ufo) with tractor beam & spin-away exit
- *   - Cartoon Fight (!fight), 10s Slow Poop (!poop), 10s Carpet Scoot (!scoot)
- *   - Pie + Full-Screen Camera Splat (!pie), Banana Slip (!slip), Giant Hammer Bonk (!bonk)
- *   - 1000T SVG Anvil Drop (!anvil), Teleport Swap (!swap), Drama Faint (!faint)
- *   - Coffee Zoomies (!zoomies), 20s Fishing with 10 Fish (!fish)
- *   - 3x Rat King Boss (!ratking / !attack / boss_end) + Group Actions + OAuth 2.1 PKCE
+ *   - 3x Rat King Boss with tracking bold HUD, !attack sprint-to-boss, and shockwave counter-attack
+ *   - Full suite: !fight, !poop (10s), !scoot (10s), !pie (screen splat), !slip, !bonk,
+ *                 !anvil (SVG 1000T drop), !swap, !faint, !zoomies, !fish (20s), group actions
  */
 
 const crypto = require('crypto');
@@ -27,7 +26,8 @@ let broadcasterUserId = Number(process.env.BROADCASTER_USER_ID || 2009713);
 let chatroomId = Number(process.env.CHATROOM_ID || 2002217);
 
 const BRIDGE_TOKEN_SECRET = (process.env.BRIDGE_TOKEN_SECRET || '').trim();
-const ACTION_CHAT_MESSAGES = process.env.ACTION_CHAT_MESSAGES === '1';
+// Default ON so triggered actions are announced in Kick chat unless explicitly disabled with ACTION_CHAT_MESSAGES=0
+const ACTION_CHAT_MESSAGES = process.env.ACTION_CHAT_MESSAGES !== '0';
 
 // Kick OAuth 2.1 (id.kick.com)
 const KICK_CLIENT_ID = (process.env.KICK_CLIENT_ID || '').trim();
@@ -185,7 +185,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       border-radius: 8px; padding: 9px 12px; color: var(--text); font-size: 0.85rem; outline: none;
     }
     input:focus { border-color: var(--cyan); box-shadow: 0 0 0 2px rgba(0, 240, 255, 0.15); }
-    .check-row { display: flex; align-items: center; gap: 8px; font-size: 0.8rem; color: var(--muted); margin-top: 8px; }
+    .check-row { display: flex; align-items: center; gap: 8px; font-size: 0.82rem; color: var(--green); margin-top: 8px; font-weight: 600; }
     .chat-box {
       height: 620px; overflow-y: auto; background: #090b14; border: 1px solid var(--border);
       border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 0.88rem;
@@ -209,7 +209,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     <header class="topbar">
       <div class="brand">
         <h1>VoodooGirl // Kick Bridge</h1>
-        <span>FrozenX Actions · Screen-Splat Pie · Metallic Saucer · 3× Rat King</span>
+        <span>Chat Announcements ON · FrozenX Actions · Metallic Saucer · Rat King Counter</span>
       </div>
       <div class="auth-actions">
         <a href="/auth/login" class="btn btn-kick" id="connectKickBtn">Connect with Kick</a>
@@ -278,8 +278,8 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         </div>
 
         <label class="check-row">
-          <input type="checkbox" id="postActionToChatCheck" />
-          <span>Also announce dashboard triggers as messages in Kick chat</span>
+          <input type="checkbox" id="postActionToChatCheck" checked />
+          <span>Send action announcements to Kick chat automatically</span>
         </label>
 
         <div class="stat-label">Characters (Spawn / Switch)</div>
@@ -317,7 +317,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           <button class="trigger-btn group" type="button" data-action="group_freeze">Freeze Tag<span class="sub">!freeze</span></button>
         </div>
 
-        <div class="stat-label">Rat King Boss (3× Scale · Floor Lane)</div>
+        <div class="stat-label">Rat King Boss (3× Scale · Tracking HUD · Counter-Attack)</div>
         <div class="trigger-grid">
           <button class="trigger-btn boss" type="button" data-action="boss_ratking">Drop Rat King<span class="sub">!ratking</span></button>
           <button class="trigger-btn boss" type="button" data-action="boss_attack">Attack Boss<span class="sub">!attack</span></button>
@@ -383,7 +383,8 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     const timeoutVal = document.getElementById('idleTimeoutVal');
 
     secretInput.value = localStorage.getItem('bridge_secret') || '';
-    postActionCheck.checked = localStorage.getItem('post_action_chat') === '1';
+    const savedPostAction = localStorage.getItem('post_action_chat');
+    postActionCheck.checked = savedPostAction === null ? true : savedPostAction === '1';
     postActionCheck.addEventListener('change', () => {
       localStorage.setItem('post_action_chat', postActionCheck.checked ? '1' : '0');
     });
@@ -515,7 +516,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
-        showToast('Fired: ' + action + (targetUser ? (' (' + targetUser + ')') : ''));
+        showToast('Fired: ' + action + (data.chatAnnounced ? ' (posted to Kick chat)' : ''));
       } catch (err) { showToast('Trigger failed: ' + err.message, true); }
     }
 
@@ -646,23 +647,45 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     .action-banner.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
     .action-banner .tag { color: #ff2a85; margin-right: 8px; }
 
-    /* Boss HUD & Walker */
+    /* Boss HUD nested inside Boss Walker so it tracks the boss */
     .boss-bar-hud {
-      position: absolute; left: 50%; bottom: calc(95px + (78px * var(--avatar-scale) * 3));
-      transform: translateX(-50%); width: 440px; max-width: 85vw; display: none; flex-direction: column;
-      align-items: center; gap: 4px; z-index: 30; filter: drop-shadow(0 0 16px rgba(255, 42, 133, 0.55));
+      width: calc(260px * var(--avatar-scale) * 1.45);
+      max-width: 92vw;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      margin-bottom: 4px;
+      z-index: 30;
+      pointer-events: none;
+      filter: drop-shadow(0 0 14px rgba(255, 42, 133, 0.7));
     }
     .boss-bar-hud.active { display: flex; }
-    .boss-title { font-size: 0.88rem; font-weight: 900; letter-spacing: 0.14em; text-transform: uppercase; color: #fff; text-shadow: 0 0 10px #ff2a85; }
-    .boss-bar-wrap { width: 100%; height: 14px; border-radius: 999px; background: rgba(8, 10, 20, 0.92); border: 2px solid #fff; overflow: hidden; }
-    .boss-bar-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #ff2a85, #00f0ff); transition: width 0.25s ease; }
-    .boss-hp-text { font-size: 0.7rem; font-weight: 800; color: #00f0ff; letter-spacing: 0.06em; }
+    .boss-title {
+      font-size: calc(1.05rem * var(--avatar-scale));
+      font-weight: 900;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #ffffff;
+      text-shadow: 0 0 10px #ff2a85, 0 2px 4px #000;
+      white-space: nowrap;
+    }
+    .boss-bar-wrap {
+      width: 100%; height: 14px; border-radius: 999px;
+      background: rgba(8, 10, 20, 0.94); border: 2px solid #ffffff; overflow: hidden;
+    }
+    .boss-bar-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #ff2a85, #00f0ff); transition: width 0.22s ease; }
+    .boss-hp-text {
+      font-size: calc(0.86rem * var(--avatar-scale));
+      font-weight: 900; color: #00f0ff; letter-spacing: 0.05em;
+      text-shadow: 0 2px 4px #000; white-space: nowrap;
+    }
 
     .lane { position: absolute; left: 0; right: 0; bottom: 0; height: 240px; z-index: 10; overflow: visible; }
-    .boss-walker { position: absolute; bottom: 8px; left: 60%; display: none; flex-direction: column; align-items: center; gap: 4px; z-index: 16; }
+    .boss-walker { position: absolute; bottom: 8px; left: 60%; display: none; flex-direction: column; align-items: center; gap: 4px; z-index: 16; will-change: left; }
     .boss-walker.active { display: flex; }
     .boss-walker.dropping { animation: bossDropIn 0.65s cubic-bezier(0.22, 1.25, 0.36, 1) forwards; }
-    .boss-walker.attacking .boss-sprite { animation: bossLunge 0.55s ease-out 2; }
+    .boss-walker.attacking .boss-sprite { animation: bossLunge 0.45s ease-out; }
     .boss-walker.hit .boss-sprite { animation: bossHitFlash 0.3s ease; }
     .boss-walker.flip .boss-sprite img { transform: scaleX(-1); }
     .boss-bubble { padding: 6px 14px; border-radius: 12px; background: rgba(24, 9, 26, 0.95); border: 2px solid #ff2a85; color: #fff; font-weight: 900; font-size: 0.92rem; white-space: nowrap; }
@@ -672,15 +695,28 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     @keyframes bossLunge { 0%, 100% { transform: translateX(0) scale(1); } 50% { transform: translateX(-46px) scale(1.18); } }
     @keyframes bossHitFlash { 0% { filter: brightness(2.5); } 100% { filter: brightness(1); } }
 
-    /* Avatars (Bubble -> Bold Nameplate -> Sprite) */
+    .boss-shockwave {
+      position: absolute; bottom: 10px;
+      width: calc(48px * var(--avatar-scale)); height: calc(140px * var(--avatar-scale));
+      border-radius: 50%; border: 4px solid #ff2a85;
+      box-shadow: 0 0 24px #ff2a85, inset 0 0 18px rgba(255, 42, 133, 0.65);
+      transform: translateX(-50%) scale(0.3); opacity: 0.95; pointer-events: none; z-index: 25;
+      animation: shockwaveExpand 0.45s cubic-bezier(0.2, 0.85, 0.3, 1) forwards;
+    }
+    @keyframes shockwaveExpand { to { transform: translateX(-50%) scale(2.6); opacity: 0; } }
+
+    /* Avatars (Bubble -> Single Bold Nameplate -> Sprite) */
     .avatar { position: absolute; bottom: 10px; left: -140px; display: flex; flex-direction: column; align-items: center; gap: 4px; will-change: transform, left, bottom; }
     .bubble { order: 1; margin-bottom: 2px; max-width: 260px; padding: 5px 10px; border-radius: 10px; background: rgba(10, 13, 26, 0.92); border: 1px solid rgba(0, 240, 255, 0.75); color: #eef2ff; font-size: 0.75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .nameplate { order: 2; padding: 3px 11px; border-radius: 999px; background: rgba(6, 8, 16, 0.94); border: 1.5px solid rgba(0, 240, 255, 0.9); color: #ffffff; font-size: calc(0.88rem * var(--avatar-scale)); font-weight: 900; letter-spacing: 0.04em; text-shadow: 0 0 8px rgba(0, 240, 255, 0.65), 0 2px 4px #000; white-space: nowrap; }
-    .role-badge { color: #ff2a85; margin-left: 5px; font-size: 0.62rem; text-transform: uppercase; }
     .sprite { order: 3; position: relative; width: calc(78px * var(--avatar-scale)); height: calc(78px * var(--avatar-scale)); display: flex; align-items: center; justify-content: center; filter: drop-shadow(0 0 10px rgba(0, 240, 255, 0.45)); animation: walkBob 0.52s ease-in-out infinite alternate; }
     .sprite img { width: 100%; height: 100%; object-fit: contain; display: block; }
     .avatar.char-frank .sprite img, .avatar.char-doll .sprite img, .avatar.char-cat .sprite img { mix-blend-mode: screen; filter: contrast(1.08); }
     .avatar.flip .sprite img { transform: scaleX(-1); }
+
+    .avatar.attacking-boss .sprite { animation: bossChargeDash 0.32s ease-in-out infinite alternate; filter: drop-shadow(0 0 14px rgba(255, 42, 133, 0.9)); }
+    @keyframes bossChargeDash { from { transform: translateY(0) scale(1.12) rotate(-8deg); } to { transform: translateY(-8px) scale(1.2) rotate(8deg); } }
+    .avatar.boss-knocked .sprite { transform: translateY(14px) rotate(-78deg); filter: drop-shadow(0 0 14px rgba(255, 42, 133, 0.9)); animation: none; }
 
     /* Cartoon Fight Cloud */
     .fight-cloud { position: absolute; bottom: calc(18px * var(--avatar-scale)); width: calc(210px * var(--avatar-scale)); height: calc(120px * var(--avatar-scale)); transform: translateX(-50%) scale(0.2); opacity: 0; z-index: 26; pointer-events: none; transition: opacity 0.18s ease, transform 0.25s cubic-bezier(0.22, 1.4, 0.36, 1); }
@@ -827,12 +863,6 @@ const OVERLAY_HTML = `<!DOCTYPE html>
 
     <div class="action-banner" id="actionBanner"><span class="tag">ACTION</span><span id="actionLabel">READY</span></div>
 
-    <div class="boss-bar-hud" id="bossBarHud">
-      <div class="boss-title">BOSS: RAT KING (3×)</div>
-      <div class="boss-bar-wrap"><div class="boss-bar-fill" id="bossBarFill"></div></div>
-      <div class="boss-hp-text" id="bossHpText">500 / 500 HP · TYPE !attack</div>
-    </div>
-
     <div class="lane" id="lane">
       <div class="fight-cloud" id="fightCloud">
         <div class="puff p1"></div><div class="puff p2"></div><div class="puff p3"></div><div class="puff p4"></div><div class="puff p5"></div>
@@ -840,6 +870,11 @@ const OVERLAY_HTML = `<!DOCTYPE html>
         <div class="fight-callout" id="fightCallout">POW!</div>
       </div>
       <div class="boss-walker" id="bossWalker">
+        <div class="boss-bar-hud" id="bossBarHud">
+          <div class="boss-title">BOSS: RAT KING (3×)</div>
+          <div class="boss-bar-wrap"><div class="boss-bar-fill" id="bossBarFill"></div></div>
+          <div class="boss-hp-text" id="bossHpText">500 / 500 HP · TYPE !attack</div>
+        </div>
         <div class="boss-bubble" id="bossBubble">We are Cooking</div>
         <div class="boss-sprite" id="bossSprite"></div>
       </div>
@@ -897,8 +932,8 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     const avatarsByUser = new Map();
     let lastActiveUserKey = null, bannerTimer = null, bossBubbleTimer = null, fightTimer = null, calloutTimer = null;
     let freezeUntil = 0, spotlightTarget = null, spotlightUntil = 0, ufoBusy = false;
-    let bossActive = false, bossHp = 500;
-    const BOSS_MAX_HP = 500, BOSS_SPEED = 64;
+    let bossActive = false, bossHp = 500, bossHitCount = 0;
+    const BOSS_MAX_HP = 500, BOSS_SPEED = 64, BOSS_COUNTER_EVERY = 3;
     let bossX = 900, bossDir = -1;
 
     function showActionBanner(action, source) {
@@ -917,21 +952,17 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       bossHpText.textContent = bossHp + ' / ' + BOSS_MAX_HP + ' HP · TYPE !attack';
     }
     function dropRatKingBoss() {
-      bossActive = true; bossHp = BOSS_MAX_HP;
+      bossActive = true; bossHp = BOSS_MAX_HP; bossHitCount = 0;
       const width = window.innerWidth || 1920, bossW = 78 * overlayConfig.avatarScale * 3;
       bossX = Math.max(40, Math.min(width - bossW - 40, width * 0.62)); bossDir = -1;
       updateBossHud(); bossBarHud.classList.add('active'); bossWalker.classList.add('active'); bossWalker.classList.remove('dropping');
       void bossWalker.offsetWidth; bossWalker.classList.add('dropping');
       sayBossCatchphrase('We are Cooking'); showActionBanner('RAT KING (3×) DROPPED', 'boss');
     }
-    function endRatKingBoss(msg) { bossActive = false; bossBarHud.classList.remove('active'); bossWalker.classList.remove('active', 'dropping', 'attacking', 'hit'); showActionBanner(msg || 'BOSS ENDED', 'boss'); }
-    function triggerBossAttack(attacker) {
-      if (!bossActive) dropRatKingBoss();
-      const dmg = 45 + Math.floor(Math.random() * 45);
-      bossHp = Math.max(0, bossHp - dmg); updateBossHud(); sayBossCatchphrase('We are Cooking');
-      bossWalker.classList.remove('attacking', 'hit'); void bossWalker.offsetWidth; bossWalker.classList.add('attacking', 'hit');
-      showActionBanner('RAT KING (-' + dmg + ' HP)', attacker || 'boss');
-      if (bossHp <= 0) setTimeout(() => endRatKingBoss('RAT KING DEFEATED!'), 1000);
+    function endRatKingBoss(msg) {
+      bossActive = false; bossHitCount = 0;
+      bossBarHud.classList.remove('active'); bossWalker.classList.remove('active', 'dropping', 'attacking', 'hit');
+      showActionBanner(msg || 'BOSS ENDED', 'boss');
     }
 
     function pickCharacter(username) {
@@ -940,14 +971,18 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       return CHARACTER_LIST[hash % CHARACTER_LIST.length];
     }
     function renderSprite(charKey) { return '<img src="' + (CHARACTER_IMAGES[charKey] || CHARACTER_IMAGES.cat) + '" alt="' + charKey + '" />'; }
-    function getAvatarName(entry) { return entry.el.querySelector('.nameplate span').textContent; }
+    function getAvatarName(entry) { return entry.name || entry.key; }
 
     function clearEntryAction(entry) {
       if (typeof entry.actionTimer === 'function') entry.actionTimer();
       else if (entry.actionTimer) clearTimeout(entry.actionTimer);
       entry.actionTimer = null; entry.lockUntil = 0; entry.frozenX = null; entry.zoomiesUntil = 0;
       entry.el.style.transition = '';
-      entry.el.classList.remove(...GROUP_ANIM_CLASSES, 'in-fight', 'poop-struggle', 'poop-squat', 'poop-cover', 'scoot-sit', 'scoot-drag', 'slip-fall', 'pancaked', 'fainted', 'zoomies', 'fishing-cast', 'fishing-reel');
+      entry.el.classList.remove(
+        ...GROUP_ANIM_CLASSES, 'in-fight', 'attacking-boss', 'boss-knocked',
+        'poop-struggle', 'poop-squat', 'poop-cover', 'scoot-sit', 'scoot-drag',
+        'slip-fall', 'pancaked', 'fainted', 'zoomies', 'fishing-cast', 'fishing-reel'
+      );
     }
 
     function lockAvatarAtX(entry, durationMs) {
@@ -959,26 +994,32 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     }
 
     function spawnOrUpdateAvatar(username, text, forcedChar) {
-      const rawName = String(username || 'viewer'), key = rawName.toLowerCase();
+      const rawName = String(username || 'viewer').trim() || 'viewer', key = rawName.toLowerCase();
       let entry = avatarsByUser.get(key);
       const charKey = (forcedChar && CHARACTER_IMAGES[forcedChar]) ? forcedChar : (entry ? entry.charKey : pickCharacter(rawName));
       if (!entry) {
         const el = document.createElement('div'); el.className = 'avatar char-' + charKey;
         const bubble = document.createElement('div'); bubble.className = 'bubble'; bubble.style.display = 'none';
         const nameplate = document.createElement('div'); nameplate.className = 'nameplate';
-        const nm = document.createElement('span'); nm.textContent = rawName;
-        const role = document.createElement('span'); role.className = 'role-badge'; role.textContent = charKey;
-        nameplate.appendChild(nm); nameplate.appendChild(role);
+        nameplate.textContent = rawName;
         const sprite = document.createElement('div'); sprite.className = 'sprite'; sprite.innerHTML = renderSprite(charKey);
         el.appendChild(bubble); el.appendChild(nameplate); el.appendChild(sprite); lane.appendChild(el);
         const direction = Math.random() < 0.5 ? 1 : -1;
         if (direction === -1) el.classList.add('flip');
         const speed = 42 + Math.random() * 26, startX = direction === 1 ? -110 : ((window.innerWidth || 1920) + 40);
-        entry = { key, el, bubble, sprite, role, charKey, x: startX, y: 10, direction, speed, lockUntil: 0, frozenX: null, zoomiesUntil: 0, zoomieTargetX: startX, zoomieNextSwitch: 0, bubbleTimer: null, actionTimer: null, lastActive: Date.now() };
+        entry = {
+          key, name: rawName, el, bubble, nameplate, sprite, charKey,
+          x: startX, y: 10, direction, speed,
+          lockUntil: 0, frozenX: null, zoomiesUntil: 0, zoomieTargetX: startX, zoomieNextSwitch: 0,
+          bubbleTimer: null, actionTimer: null, lastActive: Date.now()
+        };
         avatarsByUser.set(key, entry);
-      } else if (forcedChar && CHARACTER_IMAGES[forcedChar]) {
-        entry.charKey = forcedChar; entry.el.classList.remove(...CHAR_CLASSES); entry.el.classList.add('char-' + forcedChar);
-        entry.sprite.innerHTML = renderSprite(forcedChar); entry.role.textContent = forcedChar;
+      } else {
+        entry.name = rawName; entry.nameplate.textContent = rawName;
+        if (forcedChar && CHARACTER_IMAGES[forcedChar]) {
+          entry.charKey = forcedChar; entry.el.classList.remove(...CHAR_CLASSES); entry.el.classList.add('char-' + forcedChar);
+          entry.sprite.innerHTML = renderSprite(forcedChar);
+        }
       }
       entry.lastActive = Date.now(); lastActiveUserKey = key;
       if (text) {
@@ -1002,6 +1043,84 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       return [first, second];
     }
 
+    function triggerBossCounterAttack(fallbackTarget) {
+      if (!bossActive) return;
+      const width = window.innerWidth || 1920, spriteW = 78 * overlayConfig.avatarScale, bossW = spriteW * 3;
+      const bossCenter = bossX + bossW * 0.5;
+      let victim = fallbackTarget || null, bestDist = Infinity;
+      for (const e of avatarsByUser.values()) {
+        const dist = Math.abs((e.x + spriteW * 0.5) - bossCenter);
+        if (dist < bestDist) { bestDist = dist; victim = e; }
+      }
+      if (!victim) return;
+      clearEntryAction(victim);
+      const victimName = getAvatarName(victim), startX = victim.x;
+      const pushDir = (startX + spriteW * 0.5) < bossCenter ? -1 : 1;
+      const knockX = Math.max(40, Math.min(width - spriteW - 40, startX + pushDir * (220 * overlayConfig.avatarScale)));
+      victim.frozenX = startX; victim.lockUntil = performance.now() + 3200;
+      sayBossCatchphrase('MY TURN!! 🐀💥');
+      bossWalker.classList.remove('attacking', 'hit'); void bossWalker.offsetWidth; bossWalker.classList.add('attacking');
+      showActionBanner('RAT KING COUNTER: ' + victimName.toUpperCase(), 'boss');
+
+      const wave = document.createElement('div'); wave.className = 'boss-shockwave'; wave.style.left = (bossCenter + pushDir * (bossW * 0.35)) + 'px'; lane.appendChild(wave);
+      const stars = document.createElement('div'); stars.className = 'dizzy-stars'; stars.textContent = '💫 ⭐ 💫';
+      victim.el.classList.add('boss-knocked'); victim.el.classList.toggle('flip', pushDir === 1);
+      victim.bubble.textContent = 'WHOA—!!'; victim.bubble.style.display = 'block';
+      victim.x = knockX; victim.frozenX = knockX;
+      victim.el.style.transition = 'left 0.38s cubic-bezier(0.15, 0.85, 0.3, 1)'; victim.el.style.left = knockX + 'px';
+      stage.classList.remove('shake'); void stage.offsetWidth; stage.classList.add('shake');
+
+      const timers = [
+        setTimeout(() => wave.remove(), 500),
+        setTimeout(() => { victim.sprite.appendChild(stars); victim.bubble.textContent = '*stunned*'; }, 380),
+        setTimeout(() => { victim.el.classList.remove('boss-knocked'); stars.remove(); victim.bubble.style.display = 'none'; victim.frozenX = null; victim.lockUntil = 0; victim.el.style.transition = ''; }, 3000)
+      ];
+      victim.actionTimer = () => { timers.forEach(clearTimeout); wave.remove(); stars.remove(); victim.el.classList.remove('boss-knocked'); };
+    }
+
+    function triggerBossAttack(source, targetUser) {
+      if (!bossActive) dropRatKingBoss();
+      const attacker = resolveSingleTarget(source, targetUser), attackerName = getAvatarName(attacker);
+      clearEntryAction(attacker);
+      const width = window.innerWidth || 1920, spriteW = 78 * overlayConfig.avatarScale, bossW = spriteW * 3;
+      const returnX = Math.max(40, Math.min(width - spriteW - 40, attacker.x));
+      const bossCenter = bossX + bossW * 0.5;
+      const hitX = bossCenter < (returnX + spriteW * 0.5)
+        ? Math.max(20, Math.min(width - spriteW - 20, bossX + bossW - 24))
+        : Math.max(20, Math.min(width - spriteW - 20, bossX - spriteW + 24));
+
+      attacker.lockUntil = performance.now() + 2200; attacker.frozenX = hitX;
+      attacker.el.classList.add('attacking-boss'); attacker.el.classList.toggle('flip', hitX < returnX);
+      attacker.bubble.textContent = 'FOR THE PARTY!! ⚔️'; attacker.bubble.style.display = 'block';
+      attacker.el.style.transition = 'left 0.34s cubic-bezier(0.2, 0.9, 0.3, 1)'; attacker.el.style.left = hitX + 'px';
+
+      const dmg = 45 + Math.floor(Math.random() * 45);
+      bossHitCount += 1;
+      const shouldCounter = (bossHp - dmg) > 0 && (bossHitCount % BOSS_COUNTER_EVERY === 0);
+
+      const timers = [
+        setTimeout(() => {
+          bossHp = Math.max(0, bossHp - dmg); updateBossHud(); sayBossCatchphrase('We are Cooking');
+          bossWalker.classList.remove('attacking', 'hit'); void bossWalker.offsetWidth; bossWalker.classList.add('attacking', 'hit');
+          stage.classList.remove('shake'); void stage.offsetWidth; stage.classList.add('shake');
+          attacker.bubble.textContent = 'CRITICAL -' + dmg + '!';
+          showActionBanner(attackerName.toUpperCase() + ' HIT RAT KING (-' + dmg + ')', source || 'attack');
+        }, 340),
+        setTimeout(() => {
+          attacker.frozenX = returnX; attacker.x = returnX;
+          attacker.el.classList.toggle('flip', returnX < hitX);
+          attacker.el.style.transition = 'left 0.45s ease-out'; attacker.el.style.left = returnX + 'px';
+        }, 950),
+        setTimeout(() => {
+          attacker.el.classList.remove('attacking-boss'); attacker.el.style.transition = '';
+          attacker.frozenX = null; attacker.lockUntil = 0; attacker.bubble.style.display = 'none';
+          if (bossHp <= 0) endRatKingBoss('RAT KING DEFEATED BY ' + attackerName.toUpperCase() + '!');
+          else if (shouldCounter) triggerBossCounterAttack(attacker);
+        }, 1500)
+      ];
+      attacker.actionTimer = () => { timers.forEach(clearTimeout); attacker.el.classList.remove('attacking-boss'); };
+    }
+
     function triggerCartoonFight(source, targetUser) {
       const [a, b] = pickPair(source, targetUser); clearEntryAction(a); clearEntryAction(b);
       const width = window.innerWidth || 1920, spriteW = 78 * overlayConfig.avatarScale;
@@ -1009,8 +1128,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       if (fightTimer) clearTimeout(fightTimer); if (calloutTimer) clearInterval(calloutTimer);
       a.lockUntil = b.lockUntil = performance.now() + 4600;
       a.el.style.transition = b.el.style.transition = 'left 0.45s cubic-bezier(0.22, 1, 0.36, 1)';
-      a.x = centerX - spriteW * 0.72; b.x = centerX + spriteW * 0.05;
-      a.frozenX = a.x; b.frozenX = b.x;
+      a.x = a.frozenX = centerX - spriteW * 0.72; b.x = b.frozenX = centerX + spriteW * 0.05;
       a.el.style.left = a.x + 'px'; b.el.style.left = b.x + 'px';
       a.el.classList.toggle('flip', false); b.el.classList.toggle('flip', true);
       a.bubble.textContent = 'Run those hands!'; b.bubble.textContent = 'Come get it!'; a.bubble.style.display = b.bubble.style.display = 'block';
@@ -1244,7 +1362,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       const a = String(action || '').toLowerCase();
       if (a.startsWith('spawn_')) { const ch = a.replace('spawn_', ''), entry = resolveSingleTarget(source, targetUser); spawnOrUpdateAvatar(getAvatarName(entry), ch.toUpperCase() + ' joined!', ch); showActionBanner(ch.toUpperCase() + ' SPAWNED', source || 'trigger'); return; }
       if (a === 'boss_ratking' || a === 'boss_start') return dropRatKingBoss();
-      if (a === 'boss_attack') return triggerBossAttack(source);
+      if (a === 'boss_attack') return triggerBossAttack(source, targetUser);
       if (a === 'boss_end') return endRatKingBoss('BOSS ENDED');
       if (GROUP_ACTIONS.has(a)) return triggerGroupAction(a, source);
       if (a === 'action_fight' || a === 'fight') return triggerCartoonFight(source, targetUser);
@@ -1452,7 +1570,7 @@ function formatActionChatLine(action, source, targetUser, extra) {
     if (action === 'action_fish') return `🎣 ${actor} cast their line${extra?.fishLabel ? ` and reeled in ${extra.fishLabel}!` : ' (20s)!'}`;
     if (action === 'group_ufo') return `🛸 A metallic flying saucer beamed in to abduct a random viewer!`;
     if (action === 'boss_ratking') return `👑 RAT KING (3×) dropped onto the floor — We are Cooking!`;
-    if (action === 'boss_attack') return `⚔️ ${actor} hit the Rat King! We are Cooking!`;
+    if (action === 'boss_attack') return `⚔️ ${actor} charged the Rat King! We are Cooking!`;
     return `⚡ Action triggered: ${action} (${actor})`;
 }
 
@@ -1570,7 +1688,8 @@ const server = http.createServer(async (req, res) => {
             const payload = { type: 'trigger', action, source, targetUser, data: body?.data || null, ts: Date.now() };
             broadcast(payload);
             let chatAnnounced = false;
-            if (body?.announceChat || ACTION_CHAT_MESSAGES) chatAnnounced = await postKickChatMessage(formatActionChatLine(action, source, targetUser, body?.data), 'bot').catch(() => false);
+            const shouldAnnounce = typeof body?.announceChat === 'boolean' ? body.announceChat : ACTION_CHAT_MESSAGES;
+            if (shouldAnnounce) chatAnnounced = await postKickChatMessage(formatActionChatLine(action, source, targetUser, body?.data), 'bot').catch(() => false);
             res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: true, clients: clients.size, chatAnnounced, payload }));
         } catch (err) { res.writeHead(400); res.end(JSON.stringify({ error: err.message })); }
         return;
@@ -1634,7 +1753,7 @@ async function connectToKickChat(forceRefresh = false) {
 loadPersistedOAuth();
 scheduleOAuthRefresh();
 server.listen(PORT, HOST, () => {
-    console.log(`VoodooGirl Kick Bridge + Overlay listening on ${HOST}:${PORT}`);
+    console.log(`VoodooGirl Kick Bridge + Overlay listening on ${HOST}:${PORT} (chat announcements: ${ACTION_CHAT_MESSAGES ? 'ON' : 'OFF'})`);
     if (ENABLE_VIEWER_WS && VIEWER_WS_TOKEN) new WebSocket(`wss://websockets.kick.com/viewer/v1/connect?token=${encodeURIComponent(VIEWER_WS_TOKEN)}`, { headers: { Origin: 'https://kick.com' } }).on('error', () => {});
     if (currentToken || KICK_COOKIE || KICK_BEARER_TOKEN) connectToKickChat(true);
 });
