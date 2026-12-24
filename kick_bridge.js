@@ -1,11 +1,10 @@
 /**
- * kick_bridge.js — Fresh Single-File Cloud Kick Bridge
+ * kick_bridge.js — Complete Updated Single-File Cloud Kick Bridge
  *   - Embedded Dashboard (/ & /dashboard) with Avatar Scale Slider + Chatter Timeout (default 20m)
- *   - Embedded Bottom-Lane Overlay (/overlay) with exact uploaded Cat, Plug, Bat, Frank, Doll, Reaper + Rat King Boss
- *   - Rat King drops onto avatar floor, patrols back & forth, attacks, and says "We are Cooking"
- *   - Single-avatar targeting by default + Group actions (UFO, Spotlight, Mass Brawl, Mass Dance)
- *   - Cat-style Floor-Drag Scoot + erratic screen-wide Zoomies
- *   - Kick OAuth 2.1 PKCE + Webhook Receiver + /api/chat + /api/trigger + /api/settings + WebSocket Relay
+ *   - Separate Group Actions vs Single-Avatar Gags + Rat King Boss controls
+ *   - Optional action -> Kick chat announcements (POST /api/chat, guarded by ACTION_CHAT_MESSAGES=1)
+ *   - 20-second Fishing sequence (!fish / avatar_fish): pull rod, cast, hook, reel & display 1 of 10 fish
+ *   - Boss is 3x avatar size (scales with --avatar-scale), patrols floor lane, lunges, says "We are Cooking"
  */
 
 const crypto = require('crypto');
@@ -25,6 +24,7 @@ let broadcasterUserId = Number(process.env.BROADCASTER_USER_ID || 2009713);
 let chatroomId = Number(process.env.CHATROOM_ID || 2002217);
 
 const BRIDGE_TOKEN_SECRET = (process.env.BRIDGE_TOKEN_SECRET || '').trim();
+const ACTION_CHAT_MESSAGES = process.env.ACTION_CHAT_MESSAGES === '1';
 
 // Kick OAuth 2.1 (id.kick.com)
 const KICK_CLIENT_ID = (process.env.KICK_CLIENT_ID || '').trim();
@@ -60,7 +60,7 @@ let overlaySettings = {
     idleTimeoutMs: 20 * 60 * 1000
 };
 
-// Repo-root static images (exact filenames matching your uploaded assets)
+// Repo-root static images (exact filenames matching uploaded assets)
 const STATIC_IMAGES = {
     '/bat.png': { file: 'bat.png', type: 'image/png' },
     '/plug.png': { file: 'Butt Plug.png', type: 'image/png' },
@@ -105,7 +105,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       min-height: 100vh;
       padding: 20px;
     }
-    .shell { max-width: 1260px; margin: 0 auto; display: grid; gap: 16px; }
+    .shell { max-width: 1280px; margin: 0 auto; display: grid; gap: 16px; }
     .topbar {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
       gap: 14px; background: linear-gradient(135deg, rgba(15, 18, 32, 0.95), rgba(20, 24, 43, 0.92));
@@ -144,16 +144,13 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       background: rgba(15, 18, 32, 0.92); border: 1px solid var(--border);
       border-radius: 14px; padding: 16px;
     }
-    .stat-label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); margin-bottom: 6px; margin-top: 10px; }
+    .stat-label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); margin-bottom: 6px; margin-top: 12px; }
     .stat-label:first-child { margin-top: 0; }
     .stat-value { font-size: 1.05rem; font-weight: 700; display: flex; align-items: center; gap: 8px; }
     .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 10px var(--amber); flex-shrink: 0; }
     .dot.ok { background: var(--green); box-shadow: 0 0 10px var(--green); }
     .dot.err { background: var(--red); box-shadow: 0 0 10px var(--red); }
-    .controls-bar {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px;
-      align-items: center;
-    }
+    .controls-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; align-items: center; }
     .control-group { display: flex; flex-direction: column; gap: 6px; }
     .control-header { display: flex; justify-content: space-between; align-items: center; font-size: 0.82rem; font-weight: 700; }
     .control-val { color: var(--cyan); font-family: ui-monospace, SFMono-Regular, monospace; }
@@ -163,14 +160,14 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       padding: 9px 12px; color: var(--text); font-size: 0.85rem; outline: none; width: 100%;
     }
     select:focus { border-color: var(--cyan); }
-    .main-grid { display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px; }
-    @media (max-width: 900px) { .main-grid { grid-template-columns: 1fr; } }
+    .main-grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 16px; }
+    @media (max-width: 920px) { .main-grid { grid-template-columns: 1fr; } }
     .section-title {
       display: flex; align-items: center; justify-content: space-between;
       margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--border);
     }
     .section-title h2 { font-size: 0.95rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--cyan); }
-    .trigger-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 9px; margin-bottom: 12px; }
+    .trigger-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 9px; margin-bottom: 10px; }
     .trigger-btn {
       background: var(--panel-alt); border: 1px solid var(--border); border-radius: 10px;
       padding: 11px 8px; color: var(--text); font-weight: 700; font-size: 0.82rem;
@@ -180,14 +177,15 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     .trigger-btn:hover { border-color: var(--pink); box-shadow: 0 0 16px rgba(255, 42, 133, 0.28); transform: translateY(-2px); }
     .trigger-btn.boss { border-color: rgba(255, 42, 133, 0.75); background: linear-gradient(135deg, rgba(255, 42, 133, 0.22), rgba(40, 10, 30, 0.85)); }
     .trigger-btn.group { border-color: rgba(0, 240, 255, 0.65); background: linear-gradient(135deg, rgba(0, 240, 255, 0.16), rgba(12, 26, 46, 0.88)); }
-    .field-row { display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+    .field-row { display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; align-items: center; }
     input[type="text"], input[type="password"] {
       flex: 1; min-width: 180px; background: #090b14; border: 1px solid var(--border);
       border-radius: 8px; padding: 9px 12px; color: var(--text); font-size: 0.85rem; outline: none;
     }
     input:focus { border-color: var(--cyan); box-shadow: 0 0 0 2px rgba(0, 240, 255, 0.15); }
+    .check-row { display: flex; align-items: center; gap: 8px; font-size: 0.8rem; color: var(--muted); margin-top: 8px; }
     .chat-box {
-      height: 540px; overflow-y: auto; background: #090b14; border: 1px solid var(--border);
+      height: 600px; overflow-y: auto; background: #090b14; border: 1px solid var(--border);
       border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 0.88rem;
     }
     .chat-msg {
@@ -209,7 +207,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     <header class="topbar">
       <div class="brand">
         <h1>VoodooGirl // Kick Bridge</h1>
-        <span>Single-Avatar Actions · Group Chaos · Rat King Floor Boss</span>
+        <span>Single-Avatar Gags · 20s Fishing · Group Chaos · 3× Rat King Boss</span>
       </div>
       <div class="auth-actions">
         <a href="/auth/login" class="btn btn-kick" id="connectKickBtn">Connect with Kick</a>
@@ -241,7 +239,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     <section class="card controls-bar">
       <div class="control-group">
         <div class="control-header">
-          <label for="avatarScaleSlider">Avatar Size</label>
+          <label for="avatarScaleSlider">Avatar Size (Boss = 3×)</label>
           <span class="control-val" id="avatarScaleVal">1.00x</span>
         </div>
         <input type="range" id="avatarScaleSlider" min="0.6" max="2.2" step="0.05" value="1.0" />
@@ -268,14 +266,19 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     <div class="main-grid">
       <section class="card">
         <div class="section-title">
-          <h2>Characters, Rat King &amp; Actions</h2>
-          <span style="font-size:0.75rem;color:var(--muted);">Single-target unless marked Group</span>
+          <h2>Characters, Boss &amp; Separated Actions</h2>
+          <span style="font-size:0.75rem;color:var(--muted);">Group vs Single-Avatar</span>
         </div>
 
-        <div class="stat-label">Target Viewer (optional for single-avatar dashboard buttons)</div>
+        <div class="stat-label">Target Viewer (optional for single-avatar buttons)</div>
         <div class="field-row" style="margin-bottom:10px;">
           <input type="text" id="targetUserInput" placeholder="Leave blank for 1 active avatar, or enter viewer name" />
         </div>
+
+        <label class="check-row">
+          <input type="checkbox" id="postActionToChatCheck" />
+          <span>Also announce dashboard triggers as messages in Kick chat</span>
+        </label>
 
         <div class="stat-label">Characters (Spawn / Switch)</div>
         <div class="trigger-grid">
@@ -287,40 +290,47 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           <button class="trigger-btn" type="button" data-action="spawn_reaper">Reaper<span class="sub">!reaper</span></button>
         </div>
 
-        <div class="stat-label">Rat King Boss (Floor Lane)</div>
+        <div class="stat-label">Rat King Boss (3× Scale · Floor Lane)</div>
         <div class="trigger-grid">
           <button class="trigger-btn boss" type="button" data-action="boss_ratking">Drop Rat King<span class="sub">!ratking</span></button>
-          <button class="trigger-btn boss" type="button" data-action="boss_attack">Boss Attack<span class="sub">We are Cooking</span></button>
+          <button class="trigger-btn boss" type="button" data-action="boss_attack">Attack Boss<span class="sub">!attack</span></button>
           <button class="trigger-btn boss" type="button" data-action="boss_end">End Boss<span class="sub">boss_end</span></button>
         </div>
 
-        <div class="stat-label">Group Actions (All Avatars)</div>
+        <div class="stat-label">Group Actions (UFO Abducts 1 · Spotlight Tracks 1 · Mass Chaos)</div>
         <div class="trigger-grid">
-          <button class="trigger-btn group" type="button" data-action="group_ufo">UFO<span class="sub">!ufo</span></button>
+          <button class="trigger-btn group" type="button" data-action="group_ufo">UFO Abduct<span class="sub">!ufo</span></button>
           <button class="trigger-btn group" type="button" data-action="group_spotlight">Spotlight<span class="sub">!spotlight</span></button>
           <button class="trigger-btn group" type="button" data-action="group_brawl">Mass Brawl<span class="sub">!brawl</span></button>
           <button class="trigger-btn group" type="button" data-action="group_mass_dance">Mass Dance<span class="sub">!massdance</span></button>
+          <button class="trigger-btn group" type="button" data-action="group_conga">Conga Line<span class="sub">!conga</span></button>
+          <button class="trigger-btn group" type="button" data-action="group_freeze">Freeze Tag<span class="sub">!freeze</span></button>
         </div>
 
-        <div class="stat-label">Single-Avatar Actions</div>
+        <div class="stat-label">Single-Avatar Gags &amp; Actions</div>
         <div class="trigger-grid">
-          <button class="trigger-btn" type="button" data-action="avatar_scoot">Scoot (Floor)<span class="sub">!scoot</span></button>
+          <button class="trigger-btn boss" type="button" data-action="avatar_fish">Fish (20s)<span class="sub">!fish</span></button>
+          <button class="trigger-btn" type="button" data-action="avatar_scoot">Scoot (10s)<span class="sub">!scoot</span></button>
+          <button class="trigger-btn" type="button" data-action="avatar_poop">Poop &amp; Cover<span class="sub">!poop</span></button>
           <button class="trigger-btn" type="button" data-action="avatar_zoomies">Zoomies<span class="sub">!zoomies</span></button>
-          <button class="trigger-btn" type="button" data-action="avatar_hug">Hug<span class="sub">!hug</span></button>
-          <button class="trigger-btn" type="button" data-action="avatar_hi5">Hi 5<span class="sub">!hi5</span></button>
-          <button class="trigger-btn" type="button" data-action="sabotage_spin">Spin Wheel<span class="sub">!spin</span></button>
-          <button class="trigger-btn" type="button" data-action="avatar_wave">Wave<span class="sub">!wave</span></button>
-          <button class="trigger-btn" type="button" data-action="avatar_dance">Dance<span class="sub">!dance</span></button>
-          <button class="trigger-btn" type="button" data-action="avatar_jump">Jump<span class="sub">!jump</span></button>
-          <button class="trigger-btn" type="button" data-action="start_race">Race<span class="sub">!race</span></button>
-          <button class="trigger-btn" type="button" data-action="test_alert">Alert<span class="sub">!alert</span></button>
+          <button class="trigger-btn" type="button" data-action="avatar_slip">Wipeout<span class="sub">!slip</span></button>
+          <button class="trigger-btn" type="button" data-action="avatar_fart">Fart &amp; Blame<span class="sub">!fart</span></button>
+          <button class="trigger-btn" type="button" data-action="avatar_faint">Drama Faint<span class="sub">!faint</span></button>
+          <button class="trigger-btn" type="button" data-action="avatar_shame">Walk of Shame<span class="sub">!shame</span></button>
           <button class="trigger-btn" type="button" data-action="avatar_bonk">Bonk<span class="sub">!bonk</span></button>
           <button class="trigger-btn" type="button" data-action="avatar_yeet">Yeet<span class="sub">!yeet</span></button>
-          <button class="trigger-btn" type="button" data-action="avatar_flex">Flex<span class="sub">!flex</span></button>
+          <button class="trigger-btn" type="button" data-action="avatar_rage">Rage<span class="sub">!rage</span></button>
+          <button class="trigger-btn" type="button" data-action="avatar_hug">Hug<span class="sub">!hug</span></button>
+          <button class="trigger-btn" type="button" data-action="avatar_hi5">Hi 5<span class="sub">!hi5</span></button>
+          <button class="trigger-btn" type="button" data-action="avatar_dance">Dance<span class="sub">!dance</span></button>
+          <button class="trigger-btn" type="button" data-action="avatar_jump">Jump<span class="sub">!jump</span></button>
           <button class="trigger-btn" type="button" data-action="avatar_sleep">Sleep<span class="sub">!sleep</span></button>
           <button class="trigger-btn" type="button" data-action="avatar_peek">Peek<span class="sub">!peek</span></button>
-          <button class="trigger-btn" type="button" data-action="avatar_rage">Rage<span class="sub">!rage</span></button>
+          <button class="trigger-btn" type="button" data-action="avatar_flex">Flex<span class="sub">!flex</span></button>
           <button class="trigger-btn" type="button" data-action="avatar_gg">GG<span class="sub">!gg</span></button>
+          <button class="trigger-btn" type="button" data-action="sabotage_spin">Spin Wheel<span class="sub">!spin</span></button>
+          <button class="trigger-btn" type="button" data-action="start_race">Race<span class="sub">!race</span></button>
+          <button class="trigger-btn" type="button" data-action="test_alert">Alert<span class="sub">!alert</span></button>
         </div>
 
         <div class="stat-label">Admin Secret (required for protected actions)</div>
@@ -331,7 +341,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
 
         <div class="stat-label">Custom Trigger Payload</div>
         <div class="field-row">
-          <input type="text" id="customAction" placeholder="e.g. avatar_zoomies or group_ufo" />
+          <input type="text" id="customAction" placeholder="e.g. avatar_fish or group_ufo" />
           <button class="btn btn-pink" id="sendCustomBtn" type="button">Fire</button>
         </div>
 
@@ -371,6 +381,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     const toastEl = document.getElementById('actionToast');
     const secretInput = document.getElementById('adminSecret');
     const targetUserInput = document.getElementById('targetUserInput');
+    const postActionCheck = document.getElementById('postActionToChatCheck');
     const chatSendInput = document.getElementById('chatSendInput');
     const chatSendBtn = document.getElementById('chatSendBtn');
     const chatToast = document.getElementById('chatToast');
@@ -381,6 +392,10 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     const timeoutVal = document.getElementById('idleTimeoutVal');
 
     secretInput.value = localStorage.getItem('bridge_secret') || '';
+    postActionCheck.checked = localStorage.getItem('post_action_chat') === '1';
+    postActionCheck.addEventListener('change', () => {
+      localStorage.setItem('post_action_chat', postActionCheck.checked ? '1' : '0');
+    });
 
     const savedScale = Number(localStorage.getItem('overlay_avatar_scale') || '1');
     const savedTimeout = Number(localStorage.getItem('overlay_idle_timeout_ms') ?? String(20 * 60 * 1000));
@@ -537,15 +552,16 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     async function fireTrigger(action) {
       const secret = secretInput.value.trim();
       const targetUser = targetUserInput.value.trim() || undefined;
+      const announceChat = postActionCheck.checked;
       try {
         const res = await fetch('/api/trigger', {
           method: 'POST',
           headers: Object.assign({ 'Content-Type': 'application/json' }, secret ? { Authorization: 'Bearer ' + secret } : {}),
-          body: JSON.stringify({ action, source: 'dashboard', targetUser })
+          body: JSON.stringify({ action, source: 'dashboard', targetUser, announceChat })
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
-        showToast('Fired: ' + action + (targetUser ? (' (' + targetUser + ')') : ' (1 avatar)'));
+        showToast('Fired: ' + action + (targetUser ? (' (' + targetUser + ')') : ''));
       } catch (err) {
         showToast('Trigger failed: ' + err.message, true);
       }
@@ -612,7 +628,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
 </html>`;
 
 // ─────────────────────────────────────────────────────────────────────────────
-// EMBEDDED OBS CHARACTER + RAT KING FLOOR BOSS OVERLAY HTML (/overlay)
+// EMBEDDED OBS OVERLAY HTML (/overlay)
 // ─────────────────────────────────────────────────────────────────────────────
 const OVERLAY_HTML = `<!DOCTYPE html>
 <html lang="en">
@@ -630,34 +646,36 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     .stage { position: relative; width: 100%; height: 100%; pointer-events: none; }
 
     .spotlight-beam {
-      position: absolute; left: 50%; bottom: 0; width: 520px; height: 92%;
+      position: absolute; bottom: 0; left: 50%; width: 260px; height: 92%;
       transform: translateX(-50%); opacity: 0;
-      background: radial-gradient(ellipse at 50% 85%, rgba(0, 240, 255, 0.28), rgba(255, 42, 133, 0.12) 45%, transparent 72%);
-      clip-path: polygon(36% 0%, 64% 0%, 100% 100%, 0% 100%);
+      background: radial-gradient(ellipse at 50% 88%, rgba(0, 240, 255, 0.36), rgba(255, 42, 133, 0.14) 48%, transparent 74%);
+      clip-path: polygon(34% 0%, 66% 0%, 100% 100%, 0% 100%);
       transition: opacity 0.25s ease; z-index: 5;
     }
     .spotlight-beam.active { opacity: 1; }
 
     .ufo {
-      position: absolute; top: -120px; left: 50%; width: 220px; height: 92px;
-      transform: translateX(-50%); opacity: 0; transition: top 0.55s ease, opacity 0.35s ease;
-      z-index: 28; filter: drop-shadow(0 0 22px rgba(0, 240, 255, 0.7));
+      position: absolute; top: 48px; left: -300px; width: 220px; height: 92px;
+      transform: translateX(-50%); opacity: 0;
+      transition: left 0.9s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+      z-index: 28; filter: drop-shadow(0 0 22px rgba(0, 240, 255, 0.75));
     }
-    .ufo.active { top: 64px; opacity: 1; }
+    .ufo.active { opacity: 1; }
     .ufo-dome {
       width: 96px; height: 48px; margin: 0 auto -14px; border-radius: 96px 96px 0 0;
-      background: rgba(0, 240, 255, 0.45); border: 2px solid #fff;
+      background: rgba(0, 240, 255, 0.5); border: 2px solid #fff;
     }
     .ufo-hull {
       width: 220px; height: 42px; border-radius: 999px;
-      background: linear-gradient(90deg, #ff2a85, #2b2f55, #00f0ff);
-      border: 2px solid #fff;
+      background: linear-gradient(90deg, #ff2a85, #2b2f55, #00f0ff); border: 2px solid #fff;
     }
     .ufo-beam {
-      width: 140px; height: 220px; margin: -4px auto 0;
-      background: linear-gradient(180deg, rgba(0, 240, 255, 0.42), transparent);
-      clip-path: polygon(24% 0%, 76% 0%, 100% 100%, 0% 100%);
+      width: 140px; height: 0; margin: -4px auto 0; opacity: 0;
+      background: linear-gradient(180deg, rgba(0, 240, 255, 0.5), rgba(0, 240, 255, 0.08));
+      clip-path: polygon(22% 0%, 78% 0%, 100% 100%, 0% 100%);
+      transition: height 0.35s ease, opacity 0.25s ease;
     }
+    .ufo.beaming .ufo-beam { height: 520px; opacity: 1; }
 
     .action-banner {
       position: absolute; left: 50%; top: 14px;
@@ -672,7 +690,9 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     .action-banner .tag { color: #ff2a85; margin-right: 8px; }
 
     .boss-bar-hud {
-      position: absolute; left: 50%; bottom: 220px; transform: translateX(-50%);
+      position: absolute; left: 50%;
+      bottom: calc(95px + (78px * var(--avatar-scale) * 3));
+      transform: translateX(-50%);
       width: 440px; max-width: 85vw; display: none; flex-direction: column;
       align-items: center; gap: 4px; z-index: 30;
       filter: drop-shadow(0 0 16px rgba(255, 42, 133, 0.55));
@@ -683,7 +703,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     .boss-bar-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #ff2a85, #00f0ff); transition: width 0.25s ease; }
     .boss-hp-text { font-size: 0.7rem; font-weight: 800; color: #00f0ff; letter-spacing: 0.06em; }
 
-    .lane { position: absolute; left: 0; right: 0; bottom: 0; height: 220px; z-index: 10; }
+    .lane { position: absolute; left: 0; right: 0; bottom: 0; height: 220px; z-index: 10; overflow: visible; }
 
     .boss-walker {
       position: absolute; bottom: 8px; left: 60%;
@@ -702,7 +722,12 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       color: #ffffff; font-weight: 900; font-size: 0.92rem; letter-spacing: 0.04em;
       white-space: nowrap; box-shadow: 0 0 18px rgba(255, 42, 133, 0.6);
     }
-    .boss-sprite { width: 138px; height: 138px; display: flex; align-items: center; justify-content: center; filter: drop-shadow(0 0 14px rgba(255, 42, 133, 0.55)); }
+    .boss-sprite {
+      width: calc(78px * var(--avatar-scale) * 3);
+      height: calc(78px * var(--avatar-scale) * 3);
+      display: flex; align-items: center; justify-content: center;
+      filter: drop-shadow(0 0 14px rgba(255, 42, 133, 0.55));
+    }
     .boss-sprite img { width: 100%; height: 100%; object-fit: contain; display: block; }
 
     @keyframes bossDropIn {
@@ -723,11 +748,12 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       will-change: transform, left, bottom;
     }
     .bubble {
-      max-width: 240px; padding: 5px 10px; border-radius: 10px;
+      max-width: 260px; padding: 5px 10px; border-radius: 10px;
       background: rgba(10, 13, 26, 0.92); border: 1px solid rgba(0, 240, 255, 0.75);
       color: #eef2ff; font-size: 0.75rem; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .sprite {
+      position: relative;
       width: calc(78px * var(--avatar-scale));
       height: calc(78px * var(--avatar-scale));
       display: flex; align-items: center; justify-content: center;
@@ -739,9 +765,6 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     .avatar.char-frank .sprite img,
     .avatar.char-doll .sprite img,
     .avatar.char-cat .sprite img { mix-blend-mode: screen; filter: contrast(1.08); }
-    .avatar.char-frank .sprite,
-    .avatar.char-doll .sprite,
-    .avatar.char-cat .sprite { filter: drop-shadow(0 0 8px rgba(0, 240, 255, 0.35)); }
     .avatar.flip .sprite img { transform: scaleX(-1); }
 
     .nameplate {
@@ -750,36 +773,88 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     }
     .role-badge { color: #ff2a85; margin-left: 4px; font-size: 0.62rem; text-transform: uppercase; }
 
-    .avatar.anim-scoot .sprite { animation: floorScootDrag 0.42s ease-in-out 5; }
+    /* Fishing rod + line + bobber + caught fish card */
+    .fish-rod {
+      position: absolute; top: -18px; right: -26px;
+      font-size: calc(34px * var(--avatar-scale));
+      transform-origin: bottom left; transform: rotate(22deg);
+      transition: transform 0.35s ease; z-index: 20;
+      filter: drop-shadow(0 0 8px rgba(0, 240, 255, 0.6));
+    }
+    .avatar.fishing-cast .fish-rod { transform: rotate(-42deg); }
+    .avatar.fishing-reel .fish-rod { animation: rodReel 0.25s ease-in-out infinite alternate; }
+    @keyframes rodReel { from { transform: rotate(-10deg); } to { transform: rotate(-56deg); } }
+
+    .fish-bobber {
+      position: absolute; bottom: 8px; width: 120px; height: 34px;
+      display: flex; align-items: center; gap: 6px; z-index: 14;
+      font-size: 22px; pointer-events: none;
+    }
+    .fish-line {
+      height: 2px; flex: 1;
+      background: linear-gradient(90deg, rgba(0, 240, 255, 0.9), rgba(255, 255, 255, 0.6));
+    }
+    .catch-card {
+      position: absolute; bottom: calc(112px * var(--avatar-scale)); left: 50%;
+      transform: translateX(-50%) scale(0.85);
+      padding: 8px 14px; border-radius: 14px;
+      background: rgba(10, 14, 28, 0.95); border: 2px solid #00ff9d;
+      color: #fff; font-weight: 800; font-size: 0.85rem; white-space: nowrap;
+      box-shadow: 0 0 22px rgba(0, 255, 157, 0.45);
+      z-index: 32; animation: catchPop 0.45s ease forwards;
+    }
+    @keyframes catchPop {
+      0% { transform: translateX(-50%) translateY(18px) scale(0.7); opacity: 0; }
+      100% { transform: translateX(-50%) translateY(0) scale(1); opacity: 1; }
+    }
+
+    .poop-pile {
+      position: absolute; bottom: 8px; font-size: 26px; z-index: 9;
+      filter: drop-shadow(0 0 6px rgba(0, 0, 0, 0.65));
+      transition: transform 0.35s ease, opacity 0.35s ease;
+    }
+    .poop-pile.covered { transform: scale(0.2) translateY(10px); opacity: 0; }
+
+    .avatar.anim-scoot .sprite { animation: floorScootDrag 0.5s ease-in-out 20; }
     @keyframes floorScootDrag {
       0% { transform: translateY(14px) scaleY(0.68) scaleX(1.18) rotate(-6deg); }
       50% { transform: translateY(16px) translateX(28px) scaleY(0.64) scaleX(1.22) rotate(4deg); }
       100% { transform: translateY(14px) scaleY(0.68) scaleX(1.18) rotate(-6deg); }
     }
-
+    .avatar.anim-poop .sprite { animation: poopSquatCover 4.2s ease-in-out 1; }
+    @keyframes poopSquatCover {
+      0%   { transform: translateY(0) scale(1); }
+      18%  { transform: translateY(18px) scaleY(0.62) scaleX(1.22); }
+      42%  { transform: translateY(16px) scaleY(0.66) scaleX(1.18); }
+      58%  { transform: translateX(-18px) rotate(-14deg); }
+      74%  { transform: translateX(18px) rotate(14deg); }
+      88%  { transform: translateY(12px) rotate(-6deg); }
+      100% { transform: translateY(0) scale(1); }
+    }
     .avatar.zoomies .sprite { animation: zoomieSpin 0.22s linear infinite; }
     @keyframes zoomieSpin {
       0% { transform: scale(1.18) rotate(-14deg); }
       50% { transform: scale(1.24) rotate(14deg); }
       100% { transform: scale(1.18) rotate(-14deg); }
     }
-
-    .avatar.anim-ufo .sprite { animation: ufoAbduct 1.8s ease-in-out 1; }
-    @keyframes ufoAbduct {
-      0% { transform: translateY(0) scale(1); }
-      45% { transform: translateY(-230px) scale(0.85) rotate(18deg); }
-      100% { transform: translateY(0) scale(1) rotate(0deg); }
+    .avatar.anim-ufo-abduct .sprite { animation: ufoPullUp 2.6s ease-in-out 1 forwards; }
+    @keyframes ufoPullUp {
+      0%   { transform: translateY(0) scale(1); opacity: 1; }
+      38%  { transform: translateY(-290px) scale(0.55) rotate(24deg); opacity: 0.9; }
+      52%  { transform: translateY(-330px) scale(0.15) rotate(45deg); opacity: 0; }
+      68%  { transform: translateY(-290px) scale(0.6) rotate(12deg); opacity: 0.9; }
+      100% { transform: translateY(0) scale(1) rotate(0deg); opacity: 1; }
     }
+    .avatar.anim-slip .sprite  { animation: slipWipeout 0.7s ease-out 3; }
+    .avatar.anim-fart .sprite  { animation: fartRecoil 0.45s ease-out 6; }
+    .avatar.anim-faint .sprite { animation: dramaFaint 3.4s ease-in-out 1; }
+    .avatar.anim-shame .sprite { animation: shameShuffle 0.6s ease-in-out 8; }
+    .avatar.anim-freeze .sprite { animation: none; transform: scale(1.06); }
     .avatar.anim-brawl .sprite { animation: brawlClobber 0.25s ease-in-out 8; }
-    @keyframes brawlClobber {
-      0%, 100% { transform: translateX(-18px) rotate(-14deg) scale(1.15); }
-      50% { transform: translateX(18px) rotate(14deg) scale(1.2); }
-    }
     .avatar.anim-wave .sprite { animation: waveSpin 0.7s ease-in-out 3; }
     .avatar.anim-dance .sprite { animation: danceHop 0.32s ease-in-out 6; }
     .avatar.anim-jump .sprite { animation: jumpHigh 0.55s ease-out 3; }
     .avatar.anim-spin .sprite { animation: spinWheel 0.75s linear 3; }
-    .avatar.anim-attack .sprite { animation: dashAttack 0.4s ease-out 2; }
     .avatar.anim-hug .sprite { animation: hugSqueeze 0.55s ease-in-out 3; }
     .avatar.anim-hi5 .sprite { animation: hi5Slap 0.4s ease-out 3; }
     .avatar.anim-bonk .sprite { animation: bonkDrop 0.35s ease-in 3; }
@@ -789,12 +864,16 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     .avatar.anim-peek .sprite { animation: peekPop 0.5s ease-out 3; }
     .avatar.anim-rage .sprite { animation: rageShake 0.14s linear 12; }
 
+    @keyframes slipWipeout  { 0% { transform: rotate(0); } 50% { transform: translateY(14px) rotate(-78deg); } 100% { transform: rotate(0); } }
+    @keyframes fartRecoil   { 0%, 100% { transform: translateX(0) scale(1); } 50% { transform: translateX(-14px) scale(1.16, 0.88); } }
+    @keyframes dramaFaint   { 0% { transform: rotate(0); } 20%, 75% { transform: translateY(22px) rotate(-88deg); opacity: 0.75; } 100% { transform: translateY(0) rotate(0); opacity: 1; } }
+    @keyframes shameShuffle { 0%, 100% { transform: translateY(10px) rotate(-6deg); } 50% { transform: translateY(14px) rotate(-10deg); } }
+    @keyframes brawlClobber { 0%, 100% { transform: translateX(-18px) rotate(-14deg) scale(1.15); } 50% { transform: translateX(18px) rotate(14deg) scale(1.2); } }
     @keyframes walkBob { from { transform: translateY(0) rotate(-3deg); } to { transform: translateY(-7px) rotate(3deg); } }
     @keyframes waveSpin { 0%, 100% { transform: rotate(0) scale(1); } 50% { transform: rotate(22deg) scale(1.16); } }
     @keyframes danceHop { 0%, 100% { transform: translateY(0) scaleX(1.06); } 50% { transform: translateY(-18px) scaleX(0.94); } }
     @keyframes jumpHigh { 0% { transform: translateY(0); } 45% { transform: translateY(-48px); } 100% { transform: translateY(0); } }
     @keyframes spinWheel { from { transform: rotate(0) scale(1.14); } to { transform: rotate(360deg) scale(1.14); } }
-    @keyframes dashAttack { 0% { transform: translateX(0) scale(1); } 50% { transform: translateX(36px) scale(1.22); } 100% { transform: translateX(0) scale(1); } }
     @keyframes hugSqueeze { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(1.28, 0.86); } }
     @keyframes hi5Slap { 0% { transform: translateY(0) rotate(0); } 55% { transform: translateY(-34px) rotate(28deg) scale(1.2); } 100% { transform: translateY(0) rotate(0); } }
     @keyframes bonkDrop { 0% { transform: translateY(-28px) scaleY(1.15); } 75% { transform: translateY(6px) scaleY(0.75); } 100% { transform: translateY(0) scaleY(1); } }
@@ -816,7 +895,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     <div class="action-banner" id="actionBanner"><span class="tag">ACTION</span><span id="actionLabel">READY</span></div>
 
     <div class="boss-bar-hud" id="bossBarHud">
-      <div class="boss-title">BOSS: RAT KING</div>
+      <div class="boss-title">BOSS: RAT KING (3×)</div>
       <div class="boss-bar-wrap"><div class="boss-bar-fill" id="bossBarFill"></div></div>
       <div class="boss-hp-text" id="bossHpText">500 / 500 HP · TYPE !attack</div>
     </div>
@@ -856,19 +935,41 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     const RAT_KING_IMAGE = '/ratking.png';
     bossSprite.innerHTML = '<img src="' + RAT_KING_IMAGE + '" alt="Rat King" />';
 
+    const FISH_POOL = [
+      { emoji: '🐟', name: 'Neon Carp',        rarity: 'Common' },
+      { emoji: '🐠', name: 'Glitter Trout',     rarity: 'Common' },
+      { emoji: '🐡', name: 'Swamp Puffer',      rarity: 'Uncommon' },
+      { emoji: '🦈', name: 'Pocket Shark',      rarity: 'Rare' },
+      { emoji: '🦑', name: 'Cyber Squid',       rarity: 'Rare' },
+      { emoji: '🐙', name: 'Disco Octopus',     rarity: 'Epic' },
+      { emoji: '🦀', name: 'Radio Crab',        rarity: 'Uncommon' },
+      { emoji: '🥾', name: 'Boot of Shame',     rarity: 'Trash' },
+      { emoji: '🦆', name: 'Rubber Duckfish',   rarity: 'Mythic' },
+      { emoji: '👑', name: 'Rat King Sardine',  rarity: 'Legendary' }
+    ];
+
     const CHARACTER_LIST = ['cat', 'plug', 'bat', 'frank', 'doll', 'reaper'];
     const CHAR_CLASSES = ['char-cat', 'char-plug', 'char-bat', 'char-frank', 'char-doll', 'char-reaper'];
     const ANIM_CLASSES = [
-      'anim-wave', 'anim-dance', 'anim-jump', 'anim-spin', 'anim-attack',
-      'anim-scoot', 'anim-hug', 'anim-hi5', 'anim-bonk', 'anim-yeet',
-      'anim-flex', 'anim-sleep', 'anim-peek', 'anim-rage', 'anim-ufo', 'anim-brawl'
+      'anim-wave', 'anim-dance', 'anim-jump', 'anim-spin', 'anim-scoot',
+      'anim-poop', 'anim-slip', 'anim-fart', 'anim-faint', 'anim-shame',
+      'anim-freeze', 'anim-hug', 'anim-hi5', 'anim-bonk', 'anim-yeet',
+      'anim-flex', 'anim-sleep', 'anim-peek', 'anim-rage', 'anim-ufo-abduct', 'anim-brawl'
     ];
-    const GROUP_ACTIONS = new Set(['group_ufo', 'group_spotlight', 'group_brawl', 'group_mass_dance']);
-
-    let overlayConfig = {
-      avatarScale: 1.0,
-      idleTimeoutMs: 20 * 60 * 1000
+    const GROUP_ACTIONS = new Set([
+      'group_ufo', 'group_spotlight', 'group_brawl', 'group_mass_dance', 'group_conga', 'group_freeze'
+    ]);
+    const ACTION_DURATIONS = {
+      avatar_scoot: 10000,
+      avatar_poop: 4200,
+      avatar_zoomies: 6500,
+      avatar_faint: 3400,
+      avatar_shame: 5000,
+      avatar_fart: 3200,
+      avatar_slip: 2200
     };
+
+    let overlayConfig = { avatarScale: 1.0, idleTimeoutMs: 20 * 60 * 1000 };
 
     function applyOverlaySettings(next) {
       if (!next || typeof next !== 'object') return;
@@ -885,6 +986,10 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     let lastActiveUserKey = null;
     let bannerTimer = null;
     let bossBubbleTimer = null;
+    let freezeUntil = 0;
+    let spotlightTarget = null;
+    let spotlightUntil = 0;
+    let ufoBusy = false;
 
     let bossActive = false;
     let bossHp = 500;
@@ -897,7 +1002,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       actionLabel.textContent = source ? (action + ' · ' + source) : action;
       banner.classList.add('show');
       if (bannerTimer) clearTimeout(bannerTimer);
-      bannerTimer = setTimeout(() => banner.classList.remove('show'), 4000);
+      bannerTimer = setTimeout(() => banner.classList.remove('show'), 4500);
     }
 
     function sayBossCatchphrase(line) {
@@ -916,7 +1021,9 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     function dropRatKingBoss() {
       bossActive = true;
       bossHp = BOSS_MAX_HP;
-      bossX = Math.max(180, (window.innerWidth || 1920) * 0.65);
+      const width = window.innerWidth || 1920;
+      const bossW = 78 * overlayConfig.avatarScale * 3;
+      bossX = Math.max(40, Math.min(width - bossW - 40, width * 0.62));
       bossDir = -1;
       updateBossHud();
       bossBarHud.classList.add('active');
@@ -925,7 +1032,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       void bossWalker.offsetWidth;
       bossWalker.classList.add('dropping');
       sayBossCatchphrase('We are Cooking');
-      showActionBanner('RAT KING DROPPED · We are Cooking', 'boss');
+      showActionBanner('RAT KING (3×) DROPPED · We are Cooking', 'boss');
     }
 
     function endRatKingBoss(msg) {
@@ -993,10 +1100,10 @@ const OVERLAY_HTML = `<!DOCTYPE html>
         const speed = 42 + Math.random() * 26;
         const startX = direction === 1 ? -110 : ((window.innerWidth || 1920) + 40);
         entry = {
-          el, bubble, sprite, role, charKey,
+          key, el, bubble, sprite, role, charKey,
           x: startX, y: 10, direction, speed,
           zoomiesUntil: 0, zoomieTargetX: startX, zoomieTargetY: 10, zoomieNextSwitch: 0,
-          bubbleTimer: null, lastActive: Date.now()
+          fishingUntil: 0, bubbleTimer: null, actionTimer: null, lastActive: Date.now()
         };
         avatarsByUser.set(key, entry);
 
@@ -1025,6 +1132,12 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       return entry;
     }
 
+    function pickRandomAvatar() {
+      const entries = Array.from(avatarsByUser.values());
+      if (entries.length === 0) return spawnOrUpdateAvatar('voodoogirl', 'Picked!', 'cat');
+      return entries[Math.floor(Math.random() * entries.length)];
+    }
+
     function resolveSingleTarget(source, targetUser) {
       if (targetUser) return spawnOrUpdateAvatar(targetUser, null, null);
       if (source && String(source).startsWith('chat:')) return spawnOrUpdateAvatar(String(source).slice(5), null, null);
@@ -1033,20 +1146,107 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       return spawnOrUpdateAvatar('voodoogirl', null, 'cat');
     }
 
-    function applyAnimClass(entry, cls) {
-      entry.el.classList.remove(...ANIM_CLASSES);
-      void entry.el.offsetWidth;
-      entry.el.classList.add(cls);
+    // 20-second fishing gag: pull rod -> cast -> bite/reel -> show 1 of 10 fish
+    function startFishingAction(entry, source, forcedFish) {
+      const fish = forcedFish || FISH_POOL[Math.floor(Math.random() * FISH_POOL.length)];
+      const angler = entry.el.querySelector('.nameplate span').textContent;
+      const now = performance.now();
+
+      if (entry.actionTimer) clearTimeout(entry.actionTimer);
+      entry.fishingUntil = now + 20000;
+      entry.el.classList.remove(...ANIM_CLASSES, 'fishing-cast', 'fishing-reel');
+
+      const rod = document.createElement('div');
+      rod.className = 'fish-rod';
+      rod.textContent = '🎣';
+      entry.sprite.appendChild(rod);
+
+      const bobber = document.createElement('div');
+      bobber.className = 'fish-bobber';
+      const line = document.createElement('div');
+      line.className = 'fish-line';
+      const floatIcon = document.createElement('span');
+      floatIcon.textContent = '🔴';
+      bobber.appendChild(line);
+      bobber.appendChild(floatIcon);
+
+      entry.bubble.textContent = 'Pulling out rod...';
+      entry.bubble.style.display = 'block';
+      showActionBanner('FISHING (20s): ' + angler, source || 'fish');
+
+      // 4s: Cast line
+      const t1 = setTimeout(() => {
+        entry.el.classList.add('fishing-cast');
+        entry.bubble.textContent = 'Casting line...';
+        const dirSign = entry.direction >= 0 ? 1 : -1;
+        bobber.style.left = (entry.x + (dirSign === 1 ? 74 : -118)) + 'px';
+        lane.appendChild(bobber);
+      }, 4000);
+
+      // 12s: Hooked & reeling
+      const t2 = setTimeout(() => {
+        floatIcon.textContent = '⚡';
+        entry.el.classList.remove('fishing-cast');
+        entry.el.classList.add('fishing-reel');
+        entry.bubble.textContent = 'BITE! Reeling in!!';
+      }, 12000);
+
+      // 16s: Land & show 1 of 10 fish
+      const t3 = setTimeout(() => {
+        floatIcon.textContent = fish.emoji;
+        entry.bubble.textContent = 'CAUGHT: ' + fish.emoji + ' ' + fish.name + '!';
+        const card = document.createElement('div');
+        card.className = 'catch-card';
+        card.textContent = fish.emoji + ' ' + fish.name + ' (' + fish.rarity + ')';
+        entry.el.appendChild(card);
+        showActionBanner(angler + ' caught ' + fish.emoji + ' ' + fish.name, 'fish');
+        setTimeout(() => card.remove(), 4000);
+      }, 16000);
+
+      // 20s: Clean up
+      const t4 = setTimeout(() => {
+        rod.remove();
+        bobber.remove();
+        entry.el.classList.remove('fishing-cast', 'fishing-reel');
+        entry.bubble.style.display = 'none';
+        entry.fishingUntil = 0;
+      }, 20000);
+
+      entry.actionTimer = () => {
+        clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); clearTimeout(t4);
+        rod.remove(); bobber.remove();
+        entry.el.classList.remove('fishing-cast', 'fishing-reel');
+      };
     }
 
-    function startZoomies(entry) {
-      entry.zoomiesUntil = Date.now() + 6500;
-      entry.zoomieNextSwitch = 0;
-      entry.el.classList.add('zoomies');
-      entry.bubble.textContent = 'ZOOMIES!!';
-      entry.bubble.style.display = 'block';
-      if (entry.bubbleTimer) clearTimeout(entry.bubbleTimer);
-      entry.bubbleTimer = setTimeout(() => { entry.bubble.style.display = 'none'; }, 6500);
+    function spawnPoopAndCover(entry) {
+      const pile = document.createElement('div');
+      pile.className = 'poop-pile';
+      pile.textContent = '💩';
+      pile.style.left = Math.max(12, entry.x + 24) + 'px';
+      lane.appendChild(pile);
+      setTimeout(() => pile.classList.add('covered'), 2600);
+      setTimeout(() => pile.remove(), 3900);
+    }
+
+    function runTimedAction(entry, actionName, animClass, bubbleText) {
+      if (typeof entry.actionTimer === 'function') entry.actionTimer();
+      else if (entry.actionTimer) clearTimeout(entry.actionTimer);
+      entry.el.classList.remove(...ANIM_CLASSES);
+      void entry.el.offsetWidth;
+      if (animClass) entry.el.classList.add(animClass);
+
+      if (bubbleText) {
+        entry.bubble.textContent = bubbleText;
+        entry.bubble.style.display = 'block';
+      }
+      if (actionName === 'avatar_poop') spawnPoopAndCover(entry);
+
+      const duration = ACTION_DURATIONS[actionName] || 2400;
+      entry.actionTimer = setTimeout(() => {
+        entry.el.classList.remove(...ANIM_CLASSES);
+        entry.bubble.style.display = 'none';
+      }, duration);
     }
 
     function triggerGroupAction(action, source) {
@@ -1054,31 +1254,78 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       if (entries.length === 0) entries.push(spawnOrUpdateAvatar('voodoogirl', 'Here!', 'cat'));
 
       if (action === 'group_ufo') {
+        if (ufoBusy) return;
+        ufoBusy = true;
+        const target = pickRandomAvatar();
+        const targetName = target.el.querySelector('.nameplate span').textContent;
+        const width = window.innerWidth || 1920;
+        const abductX = Math.max(120, Math.min(width - 120, target.x + (39 * overlayConfig.avatarScale)));
+
+        target.bubble.textContent = 'WAIT NO—!!';
+        target.bubble.style.display = 'block';
+        ufoEl.classList.remove('beaming');
+        ufoEl.style.left = '-300px';
         ufoEl.classList.add('active');
-        for (const e of entries) applyAnimClass(e, 'anim-ufo');
-        setTimeout(() => ufoEl.classList.remove('active'), 2600);
-        showActionBanner('GROUP: UFO ABDUCTION', source || 'group');
+        void ufoEl.offsetWidth;
+
+        ufoEl.style.left = abductX + 'px';
+        showActionBanner('UFO ABDUCTING ' + targetName.toUpperCase(), source || 'ufo');
+
+        setTimeout(() => {
+          ufoEl.classList.add('beaming');
+          target.el.classList.remove(...ANIM_CLASSES);
+          void target.el.offsetWidth;
+          target.el.classList.add('anim-ufo-abduct');
+        }, 900);
+
+        setTimeout(() => {
+          ufoEl.classList.remove('beaming');
+          target.el.classList.remove('anim-ufo-abduct');
+          target.bubble.textContent = 'What just happened?';
+        }, 3550);
+
+        setTimeout(() => { ufoEl.style.left = (width + 360) + 'px'; }, 3800);
+        setTimeout(() => {
+          ufoEl.classList.remove('active');
+          ufoEl.style.left = '-300px';
+          ufoBusy = false;
+        }, 4800);
         return;
       }
+
       if (action === 'group_spotlight') {
+        spotlightTarget = pickRandomAvatar();
+        spotlightUntil = Date.now() + 5500;
+        const targetName = spotlightTarget.el.querySelector('.nameplate span').textContent;
         spotlightBeam.classList.add('active');
-        for (const e of entries) applyAnimClass(e, 'anim-wave');
-        setTimeout(() => spotlightBeam.classList.remove('active'), 5500);
-        showActionBanner('GROUP: SPOTLIGHT', source || 'group');
+        runTimedAction(spotlightTarget, 'group_spotlight', 'anim-wave', 'SPOTLIGHT!');
+        showActionBanner('SPOTLIGHT: ' + targetName.toUpperCase(), source || 'spotlight');
         return;
       }
+
       if (action === 'group_brawl') {
-        for (const e of entries) applyAnimClass(e, 'anim-brawl');
+        for (const e of entries) runTimedAction(e, action, 'anim-brawl', 'BRAWL!');
         showActionBanner('GROUP: MASS BRAWL', source || 'group');
         return;
       }
       if (action === 'group_mass_dance') {
-        for (const e of entries) applyAnimClass(e, 'anim-dance');
+        for (const e of entries) runTimedAction(e, action, 'anim-dance', 'DANCE!');
         showActionBanner('GROUP: MASS DANCE', source || 'group');
+        return;
+      }
+      if (action === 'group_conga') {
+        for (const e of entries) runTimedAction(e, action, 'anim-jump', 'CONGA!');
+        showActionBanner('GROUP: CONGA LINE', source || 'group');
+        return;
+      }
+      if (action === 'group_freeze') {
+        freezeUntil = Date.now() + 3500;
+        for (const e of entries) runTimedAction(e, action, 'anim-freeze', 'FROZEN!');
+        showActionBanner('GROUP: FREEZE TAG', source || 'group');
       }
     }
 
-    function triggerAvatarAnim(action, source, targetUser) {
+    function triggerAvatarAnim(action, source, targetUser, data) {
       const a = String(action || '').toLowerCase();
 
       if (a.startsWith('spawn_')) {
@@ -1095,27 +1342,41 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       if (GROUP_ACTIONS.has(a)) { triggerGroupAction(a, source); return; }
 
       const target = resolveSingleTarget(source, targetUser);
+      if (a === 'avatar_fish' || a === 'fish') {
+        startFishingAction(target, source, data?.fish || null);
+        return;
+      }
       if (a.includes('zoomie')) {
-        startZoomies(target);
+        target.zoomiesUntil = performance.now() + ACTION_DURATIONS.avatar_zoomies;
+        target.zoomieNextSwitch = 0;
+        target.el.classList.add('zoomies');
+        target.bubble.textContent = 'ZOOMIES!!';
+        target.bubble.style.display = 'block';
         showActionBanner('ZOOMIES', source || 'single');
         return;
       }
 
-      const cls =
-        a.includes('scoot') ? 'anim-scoot' :
-        a.includes('hug') ? 'anim-hug' :
-        a.includes('hi5') || a.includes('highfive') ? 'anim-hi5' :
-        a.includes('bonk') ? 'anim-bonk' :
-        a.includes('yeet') ? 'anim-yeet' :
-        a.includes('flex') ? 'anim-flex' :
-        a.includes('sleep') ? 'anim-sleep' :
-        a.includes('peek') ? 'anim-peek' :
-        a.includes('rage') ? 'anim-rage' :
-        a.includes('spin') ? 'anim-spin' :
-        a.includes('dance') ? 'anim-dance' :
-        a.includes('jump') ? 'anim-jump' : 'anim-wave';
-
-      applyAnimClass(target, cls);
+      const map = {
+        avatar_scoot: { cls: 'anim-scoot', bubble: 'Floor drag!' },
+        avatar_poop:  { cls: 'anim-poop',  bubble: 'Uh oh... *covers up*' },
+        avatar_slip:  { cls: 'anim-slip',  bubble: 'WHOOPS!' },
+        avatar_fart:  { cls: 'anim-fart',  bubble: 'Wasn’t me 👉' },
+        avatar_faint: { cls: 'anim-faint', bubble: '*dies dramatically*' },
+        avatar_shame: { cls: 'anim-shame', bubble: 'I know what I did.' },
+        avatar_bonk:  { cls: 'anim-bonk',  bubble: 'BONK!' },
+        avatar_yeet:  { cls: 'anim-yeet',  bubble: 'YEET!' },
+        avatar_rage:  { cls: 'anim-rage',  bubble: 'MALDING' },
+        avatar_hug:   { cls: 'anim-hug',   bubble: 'Come here!' },
+        avatar_hi5:   { cls: 'anim-hi5',   bubble: '✋' },
+        avatar_dance: { cls: 'anim-dance', bubble: 'Groovin’' },
+        avatar_jump:  { cls: 'anim-jump',  bubble: 'Boing!' },
+        avatar_sleep: { cls: 'anim-sleep', bubble: 'zZz...' },
+        avatar_peek:  { cls: 'anim-peek',  bubble: '👀' },
+        avatar_flex:  { cls: 'anim-flex',  bubble: '💪' },
+        avatar_gg:    { cls: 'anim-wave',  bubble: 'GGs!' }
+      };
+      const cfg = map[a] || { cls: 'anim-wave', bubble: a };
+      runTimedAction(target, a, cfg.cls, cfg.bubble);
       showActionBanner(action, source || 'single');
     }
 
@@ -1126,11 +1387,13 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       const width = window.innerWidth || 1920;
       const height = window.innerHeight || 1080;
       const wallNow = Date.now();
+      const frozen = wallNow < freezeUntil;
 
-      if (bossActive) {
+      if (bossActive && !frozen) {
+        const bossW = 78 * overlayConfig.avatarScale * 3;
         bossX += bossDir * BOSS_SPEED * dt;
-        if (bossX < 60) { bossX = 60; bossDir = 1; }
-        if (bossX > width - 210) { bossX = width - 210; bossDir = -1; }
+        if (bossX < 40) { bossX = 40; bossDir = 1; }
+        if (bossX > width - bossW - 40) { bossX = width - bossW - 40; bossDir = -1; }
         bossWalker.style.left = bossX + 'px';
         bossWalker.classList.toggle('flip', bossDir === 1);
       }
@@ -1142,6 +1405,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
           if (lastActiveUserKey === key) lastActiveUserKey = null;
           continue;
         }
+        if (frozen || entry.fishingUntil > now) continue;
 
         if (entry.zoomiesUntil > now) {
           if (now >= entry.zoomieNextSwitch) {
@@ -1168,6 +1432,14 @@ const OVERLAY_HTML = `<!DOCTYPE html>
           entry.el.style.left = entry.x + 'px';
         }
       }
+
+      if (spotlightTarget && wallNow < spotlightUntil && avatarsByUser.has(spotlightTarget.key)) {
+        spotlightBeam.style.left = (spotlightTarget.x + (39 * overlayConfig.avatarScale)) + 'px';
+      } else if (spotlightBeam.classList.contains('active')) {
+        spotlightBeam.classList.remove('active');
+        spotlightTarget = null;
+      }
+
       requestAnimationFrame(tick);
     }
     requestAnimationFrame(tick);
@@ -1179,7 +1451,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
           const pkt = JSON.parse(evt.data);
           if (pkt.type === 'settings') applyOverlaySettings(pkt.settings);
           else if (pkt.type === 'chat') spawnOrUpdateAvatar(pkt.username, pkt.content);
-          else if (pkt.type === 'trigger') triggerAvatarAnim(pkt.action, pkt.source || 'trigger', pkt.targetUser);
+          else if (pkt.type === 'trigger') triggerAvatarAnim(pkt.action, pkt.source || 'trigger', pkt.targetUser, pkt.data);
         } catch {}
       };
       ws.onclose = () => setTimeout(connect, 3000);
@@ -1430,7 +1702,7 @@ function connectViewerWs() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// HTTP + WEBSOCKET SERVER
+// HTTP + WEBSOCKET SERVER + CHAT ACTION MESSAGING
 // ─────────────────────────────────────────────────────────────────────────────
 const clients = new Set();
 
@@ -1440,6 +1712,12 @@ function broadcast(payload) {
         if (client.readyState === WebSocket.OPEN) client.send(json);
     }
 }
+
+const FISH_NAMES = [
+    '🐟 Neon Carp', '🐠 Glitter Trout', '🐡 Swamp Puffer', '🦈 Pocket Shark',
+    '🦑 Cyber Squid', '🐙 Disco Octopus', '🦀 Radio Crab', '🥾 Boot of Shame',
+    '🦆 Rubber Duckfish', '👑 Rat King Sardine'
+];
 
 const CHAT_COMMAND_TRIGGERS = {
     '!cat': 'spawn_cat',
@@ -1451,12 +1729,21 @@ const CHAT_COMMAND_TRIGGERS = {
     '!ratking': 'boss_ratking',
     '!boss': 'boss_ratking',
     '!attack': 'boss_attack',
+    '!hit': 'boss_attack',
     '!ufo': 'group_ufo',
     '!spotlight': 'group_spotlight',
     '!brawl': 'group_brawl',
     '!massdance': 'group_mass_dance',
+    '!conga': 'group_conga',
+    '!freeze': 'group_freeze',
+    '!fish': 'avatar_fish',
     '!scoot': 'avatar_scoot',
+    '!poop': 'avatar_poop',
     '!zoomies': 'avatar_zoomies',
+    '!slip': 'avatar_slip',
+    '!fart': 'avatar_fart',
+    '!faint': 'avatar_faint',
+    '!shame': 'avatar_shame',
     '!hug': 'avatar_hug',
     '!hi5': 'avatar_hi5',
     '!highfive': 'avatar_hi5',
@@ -1475,18 +1762,62 @@ const CHAT_COMMAND_TRIGGERS = {
     '!gg': 'avatar_gg'
 };
 
+async function postKickChatMessage(content, type = 'bot') {
+    let accessToken = await getValidKickAccessToken();
+    if (!accessToken || !broadcasterUserId) return false;
+    const payload = { broadcaster_user_id: broadcasterUserId, content: String(content).slice(0, 500), type };
+    let res = await fetch('https://api.kick.com/public/v1/chat', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+    });
+    if (res.status === 401 && (await refreshKickOAuthToken())) {
+        accessToken = oauthState.accessToken;
+        res = await fetch('https://api.kick.com/public/v1/chat', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+    }
+    return res.ok;
+}
+
+function formatActionChatLine(action, source, targetUser, extra) {
+    const actor = targetUser || (source && String(source).startsWith('chat:') ? String(source).slice(5) : 'Someone');
+    if (action === 'avatar_fish') {
+        const catchLabel = extra?.fishLabel ? ` and reeled in ${extra.fishLabel}!` : ' (20s cast & reel)!';
+        return `🎣 ${actor} pulled out a rod, cast their line${catchLabel}`;
+    }
+    if (action === 'avatar_poop') return `💩 ${actor} dropped a surprise and covered it up!`;
+    if (action === 'avatar_scoot') return `🐾 ${actor} started a 10-second floor scoot!`;
+    if (action === 'group_ufo') return `🛸 A UFO beamed in to abduct a random viewer!`;
+    if (action === 'group_spotlight') return `🔦 Spotlight locked onto a random chatter!`;
+    if (action === 'boss_ratking') return `👑 RAT KING (3×) dropped onto the floor — We are Cooking!`;
+    if (action === 'boss_attack') return `⚔️ ${actor} hit the Rat King! We are Cooking!`;
+    return `⚡ Action triggered: ${action} (${actor})`;
+}
+
 function emitChatCommandTrigger(username, content) {
     const firstWord = String(content || '').trim().split(/\s+/)[0].toLowerCase();
     const action = CHAT_COMMAND_TRIGGERS[firstWord];
     if (!action) return;
+    const extra = action === 'avatar_fish'
+        ? { fishLabel: FISH_NAMES[Math.floor(Math.random() * FISH_NAMES.length)] }
+        : null;
+
     broadcast({
         type: 'trigger',
         action,
         source: `chat:${username}`,
         targetUser: username,
-        data: { username, command: firstWord },
+        data: { username, command: firstWord, ...(extra || {}) },
         ts: Date.now()
     });
+
+    if (ACTION_CHAT_MESSAGES) {
+        const line = formatActionChatLine(action, `chat:${username}`, username, extra);
+        postKickChatMessage(line, 'bot').catch(() => {});
+    }
 }
 
 function getBridgeStatus() {
@@ -1549,15 +1880,8 @@ const server = http.createServer(async (req, res) => {
         const asset = STATIC_IMAGES[urlPath];
         const filePath = path.join(__dirname, asset.file);
         fs.readFile(filePath, (err, data) => {
-            if (err) {
-                res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-                res.end('Image not found: ' + asset.file);
-                return;
-            }
-            res.writeHead(200, {
-                'Content-Type': asset.type,
-                'Cache-Control': 'public, max-age=86400'
-            });
+            if (err) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Image not found: ' + asset.file); return; }
+            res.writeHead(200, { 'Content-Type': asset.type, 'Cache-Control': 'public, max-age=86400' });
             res.end(data);
         });
         return;
@@ -1569,7 +1893,7 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({
             ok: true, channel: channelName, broadcasterUserId, chatroomId, status: st.text,
-            obsClients: clients.size, overlaySettings,
+            obsClients: clients.size, overlaySettings, actionChatMessages: ACTION_CHAT_MESSAGES,
             oauthConnected: Boolean(oauthState.accessToken || oauthState.refreshToken),
             oauthExpiresAt: oauthState.expiresAtMs ? new Date(oauthState.expiresAtMs).toISOString() : null,
             hasToken: Boolean(currentToken), tokenRejected, tokenExpiresAt: expMs ? new Date(expMs).toISOString() : null
@@ -1611,7 +1935,6 @@ const server = http.createServer(async (req, res) => {
         const state = base64UrlEncode(crypto.randomBytes(16));
         const { codeVerifier, codeChallenge } = createPkcePair();
         pendingAuthFlows.set(state, { codeVerifier, createdAt: Date.now() });
-
         const authUrl = new URL('https://id.kick.com/oauth/authorize');
         authUrl.searchParams.set('response_type', 'code');
         authUrl.searchParams.set('client_id', KICK_CLIENT_ID);
@@ -1620,7 +1943,6 @@ const server = http.createServer(async (req, res) => {
         authUrl.searchParams.set('code_challenge', codeChallenge);
         authUrl.searchParams.set('code_challenge_method', 'S256');
         authUrl.searchParams.set('state', state);
-
         res.writeHead(302, { Location: authUrl.toString() });
         res.end();
         return;
@@ -1672,25 +1994,19 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && urlPath === '/api/chat') {
         if (!BRIDGE_TOKEN_SECRET) { res.writeHead(503, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'BRIDGE_TOKEN_SECRET is not configured' })); return; }
         if (!isAuthorized(req)) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Unauthorized' })); return; }
-        let accessToken = await getValidKickAccessToken();
+        const accessToken = await getValidKickAccessToken();
         if (!accessToken) { res.writeHead(503, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Kick OAuth not connected yet' })); return; }
         try {
             const body = await readJsonBody(req);
             const content = String(body?.content || '').trim().slice(0, 500);
             if (!content) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Message content is required' })); return; }
-            const sendPayload = { broadcaster_user_id: broadcasterUserId, content, type: body?.type === 'bot' ? 'bot' : 'user' };
-            let kickRes = await fetch('https://api.kick.com/public/v1/chat', { method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify(sendPayload) });
-            if (kickRes.status === 401 && (await refreshKickOAuthToken())) {
-                accessToken = oauthState.accessToken;
-                kickRes = await fetch('https://api.kick.com/public/v1/chat', { method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify(sendPayload) });
-            }
-            const kickData = await kickRes.json().catch(() => ({}));
-            if (!kickRes.ok) { res.writeHead(kickRes.status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: kickData?.message || `Kick API ${kickRes.status}` })); return; }
+            const ok = await postKickChatMessage(content, body?.type === 'bot' ? 'bot' : 'user');
+            if (!ok) { res.writeHead(502, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Kick chat API rejected message' })); return; }
             const senderName = oauthState.username || channelName;
             broadcast({ type: 'chat', username: senderName, content });
             emitChatCommandTrigger(senderName, content);
             res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ ok: true, data: kickData }));
+            res.end(JSON.stringify({ ok: true }));
         } catch (err) {
             res.writeHead(400, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ error: err.message }));
@@ -1706,17 +2022,24 @@ const server = http.createServer(async (req, res) => {
             const action = String(body?.action || '').trim();
             if (!action) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'action is required' })); return; }
             const targetUser = body?.targetUser ? String(body.targetUser).trim() : undefined;
+            const source = String(body?.source || 'dashboard');
             const payload = {
                 type: 'trigger',
                 action,
-                source: String(body?.source || 'dashboard'),
+                source,
                 targetUser,
                 data: body?.data || null,
                 ts: Date.now()
             };
             broadcast(payload);
+
+            let chatAnnounced = false;
+            if (body?.announceChat || ACTION_CHAT_MESSAGES) {
+                const line = formatActionChatLine(action, source, targetUser, body?.data);
+                chatAnnounced = await postKickChatMessage(line, 'bot').catch(() => false);
+            }
             res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ ok: true, clients: clients.size, payload }));
+            res.end(JSON.stringify({ ok: true, clients: clients.size, chatAnnounced, payload }));
         } catch (err) {
             res.writeHead(400, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ error: err.message }));
