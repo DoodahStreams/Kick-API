@@ -1,7 +1,8 @@
 /**
  * kick_bridge.js — Complete Single-File Cloud Kick Bridge
  *   - Embedded Dashboard (/ & /dashboard)
- *   - Embedded Bottom-Lane Overlay (/overlay) with Cat, Plug, Bat, Frank, Reaper + Rat King Boss
+ *   - Embedded Bottom-Lane Overlay (/overlay) with uploaded Cat, Plug, Bat, Frank, Doll, Reaper + Rat King Boss
+ *   - Static image routes served directly from repo root (no external hosting required)
  *   - Full action roster: Scoot, Hug, Hi 5, Spin, Wave, Dance, Jump, Race, Alert, Bonk, Yeet, Flex, Sleep, Peek, Rage, GG
  *   - Kick OAuth 2.1 PKCE + Webhook Receiver + /api/chat + /api/trigger + WebSocket Relay
  */
@@ -51,6 +52,17 @@ const VIEWER_WS_TOKEN = (process.env.KICK_VIEWER_TOKEN || '').trim();
 const ENABLE_VIEWER_WS = process.env.ENABLE_VIEWER_WS === '1';
 const KICK_BEARER_TOKEN = (process.env.KICK_BEARER_TOKEN || '').trim();
 const KICK_COOKIE = (process.env.KICK_COOKIE || '').trim();
+
+// Repo-root static images (exact filenames matching uploaded assets)
+const STATIC_IMAGES = {
+    '/bat.png': { file: 'bat.png', type: 'image/png' },
+    '/plug.png': { file: 'Butt Plug.png', type: 'image/png' },
+    '/doll.jpg': { file: 'doll.jpg', type: 'image/jpeg' },
+    '/frank.jpg': { file: 'frank.jpg', type: 'image/jpeg' },
+    '/cat.jpg': { file: 'Voodoo Large Cat_3.jpg', type: 'image/jpeg' },
+    '/reaper.png': { file: 'repear.png', type: 'image/png' },
+    '/ratking.png': { file: 'Gemini_Generated_Image_3ed580bbc117b71f.png', type: 'image/png' }
+};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // EMBEDDED DASHBOARD HTML (/)
@@ -176,7 +188,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     <header class="topbar">
       <div class="brand">
         <h1>VoodooGirl // Kick Bridge</h1>
-        <span>Cat · Plug · Bat · Frank · Reaper + Rat King Boss + Full Actions</span>
+        <span>Cat · Plug · Bat · Frank · Doll · Reaper + Rat King Boss + Full Actions</span>
       </div>
       <div class="auth-actions">
         <a href="/auth/login" class="btn btn-kick" id="connectKickBtn">Connect with Kick</a>
@@ -218,6 +230,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           <button class="trigger-btn" type="button" data-action="spawn_plug">Plug<span class="sub">!plug</span></button>
           <button class="trigger-btn" type="button" data-action="spawn_bat">Bat<span class="sub">!bat</span></button>
           <button class="trigger-btn" type="button" data-action="spawn_frank">Frank<span class="sub">!frank</span></button>
+          <button class="trigger-btn" type="button" data-action="spawn_doll">Doll<span class="sub">!doll</span></button>
           <button class="trigger-btn" type="button" data-action="spawn_reaper">Reaper<span class="sub">!reaper</span></button>
         </div>
 
@@ -479,7 +492,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VoodooGirl // Cat, Plug, Bat, Frank, Reaper + Rat King Boss</title>
+  <title>VoodooGirl // Bottom Avatar Overlay</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
@@ -511,7 +524,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     .boss-bar-wrap { width: 100%; height: 16px; border-radius: 999px; background: rgba(8, 10, 20, 0.92); border: 2px solid #fff; overflow: hidden; }
     .boss-bar-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #ff2a85, #00f0ff); transition: width 0.25s ease; }
     .boss-hp-text { font-size: 0.72rem; font-weight: 800; color: #00f0ff; letter-spacing: 0.06em; }
-    .boss-sprite { width: 120px; height: 120px; animation: bossFloat 1.8s ease-in-out infinite alternate; }
+    .boss-sprite { width: 124px; height: 124px; animation: bossFloat 1.8s ease-in-out infinite alternate; }
 
     @keyframes bossFloat { from { transform: translateY(0) rotate(-2deg); } to { transform: translateY(-10px) rotate(2deg); } }
     @keyframes bossHit {
@@ -521,7 +534,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       100% { transform: scale(1) translateX(0); filter: brightness(1); }
     }
 
-    .lane { position: absolute; left: 0; right: 0; bottom: 0; height: 185px; z-index: 10; }
+    .lane { position: absolute; left: 0; right: 0; bottom: 0; height: 190px; z-index: 10; }
     .avatar {
       position: absolute; bottom: 10px; left: -140px;
       display: flex; flex-direction: column; align-items: center; gap: 3px;
@@ -533,12 +546,28 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       color: #eef2ff; font-size: 0.75rem; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .sprite {
-      width: 72px; height: 72px; display: flex; align-items: center; justify-content: center;
+      width: 78px; height: 78px; display: flex; align-items: center; justify-content: center;
       filter: drop-shadow(0 0 10px rgba(0, 240, 255, 0.45));
       animation: walkBob 0.52s ease-in-out infinite alternate;
     }
-    .sprite svg { width: 100%; height: 100%; overflow: visible; }
-    .avatar.flip .sprite svg { transform: scaleX(-1); }
+    .sprite img, .boss-sprite img {
+      width: 100%; height: 100%; object-fit: contain; display: block;
+    }
+
+    /* Drop solid-black JPG backgrounds over transparent OBS scenes */
+    .avatar.char-frank .sprite img,
+    .avatar.char-doll .sprite img,
+    .avatar.char-cat .sprite img {
+      mix-blend-mode: screen;
+      filter: contrast(1.08);
+    }
+    .avatar.char-frank .sprite,
+    .avatar.char-doll .sprite,
+    .avatar.char-cat .sprite {
+      filter: drop-shadow(0 0 8px rgba(0, 240, 255, 0.35));
+    }
+
+    .avatar.flip .sprite img { transform: scaleX(-1); }
     .nameplate {
       padding: 2px 8px; border-radius: 999px; background: rgba(7, 8, 15, 0.9);
       border: 1px solid rgba(255, 42, 133, 0.8); color: #00f0ff; font-size: 0.7rem; font-weight: 800; white-space: nowrap;
@@ -600,17 +629,19 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     const bossHpText = document.getElementById('bossHpText');
     const bossSprite = document.getElementById('bossSprite');
 
-    const CHARACTER_SVGS = {
-      cat: '<svg viewBox="0 0 80 80"><polygon points="18,34 26,10 38,28" fill="#181828" stroke="#00f0ff" stroke-width="3"/><polygon points="62,34 54,10 42,28" fill="#181828" stroke="#00f0ff" stroke-width="3"/><circle cx="40" cy="46" r="24" fill="#181828" stroke="#fff" stroke-width="3"/><circle cx="31" cy="42" r="4.5" fill="#00f0ff"/><circle cx="49" cy="42" r="4.5" fill="#00f0ff"/><polygon points="36,50 44,50 40,55" fill="#ff2a85"/><line x1="16" y1="50" x2="28" y2="52" stroke="#fff" stroke-width="2"/><line x1="64" y1="50" x2="52" y2="52" stroke="#fff" stroke-width="2"/></svg>',
-      plug: '<svg viewBox="0 0 80 80"><rect x="27" y="8" width="8" height="18" rx="3" fill="#00f0ff" stroke="#fff" stroke-width="2.5"/><rect x="45" y="8" width="8" height="18" rx="3" fill="#00f0ff" stroke="#fff" stroke-width="2.5"/><rect x="18" y="24" width="44" height="36" rx="12" fill="#ff2a85" stroke="#fff" stroke-width="3"/><rect x="33" y="60" width="14" height="12" rx="4" fill="#00f0ff" stroke="#fff" stroke-width="2.5"/><circle cx="32" cy="40" r="4.5" fill="#fff"/><circle cx="48" cy="40" r="4.5" fill="#fff"/><path d="M31 50 Q40 56 49 50" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round"/></svg>',
-      bat: '<svg viewBox="0 0 80 80"><path d="M4 34 Q18 14 28 38 Q18 46 4 34 Z" fill="#2b123f" stroke="#ff2a85" stroke-width="3"/><path d="M76 34 Q62 14 52 38 Q62 46 76 34 Z" fill="#2b123f" stroke="#ff2a85" stroke-width="3"/><polygon points="28,28 33,12 40,26" fill="#2b123f" stroke="#fff" stroke-width="2.5"/><polygon points="52,28 47,12 40,26" fill="#2b123f" stroke="#fff" stroke-width="2.5"/><circle cx="40" cy="44" r="18" fill="#1d112b" stroke="#fff" stroke-width="3"/><circle cx="33" cy="42" r="4" fill="#ff2a85"/><circle cx="47" cy="42" r="4" fill="#ff2a85"/><path d="M33 52 L37 56 L40 52 L43 56 L47 52" stroke="#fff" stroke-width="2.5" fill="none"/></svg>',
-      frank: '<svg viewBox="0 0 80 80"><rect x="10" y="38" width="10" height="8" rx="2" fill="#00f0ff" stroke="#fff" stroke-width="2"/><rect x="60" y="38" width="10" height="8" rx="2" fill="#00f0ff" stroke="#fff" stroke-width="2"/><rect x="20" y="16" width="40" height="50" rx="8" fill="#32a852" stroke="#fff" stroke-width="3"/><path d="M20 28 L28 22 L36 28 L44 22 L52 28 L60 22 L60 16 L20 16 Z" fill="#121420" stroke="#fff" stroke-width="2"/><circle cx="32" cy="42" r="4.5" fill="#fff"/><circle cx="48" cy="42" r="4.5" fill="#fff"/><circle cx="32" cy="42" r="2" fill="#000"/><circle cx="48" cy="42" r="2" fill="#000"/><line x1="28" y1="56" x2="52" y2="56" stroke="#111" stroke-width="3"/><line x1="34" y1="52" x2="34" y2="60" stroke="#111" stroke-width="2"/><line x1="46" y1="52" x2="46" y2="60" stroke="#111" stroke-width="2"/></svg>',
-      reaper: '<svg viewBox="0 0 80 80"><line x1="64" y1="10" x2="64" y2="70" stroke="#00f0ff" stroke-width="4" stroke-linecap="round"/><path d="M64 12 Q40 6 32 24 Q48 20 64 24 Z" fill="#00f0ff" stroke="#fff" stroke-width="2.5"/><path d="M16 68 Q16 14 40 12 Q64 14 64 68 Z" fill="#121320" stroke="#fff" stroke-width="3"/><ellipse cx="40" cy="40" rx="14" ry="17" fill="#06070d"/><circle cx="34" cy="38" r="4" fill="#ff2a85"/><circle cx="46" cy="38" r="4" fill="#ff2a85"/></svg>'
+    const CHARACTER_IMAGES = {
+      cat:    '/cat.jpg',
+      plug:   '/plug.png',
+      bat:    '/bat.png',
+      frank:  '/frank.jpg',
+      doll:   '/doll.jpg',
+      reaper: '/reaper.png'
     };
-    const RAT_KING_SVG = '<svg viewBox="0 0 120 120"><polygon points="36,34 44,10 56,28 60,8 64,28 76,10 84,34" fill="#ffd43b" stroke="#fff" stroke-width="3"/><circle cx="34" cy="42" r="16" fill="#4f465e" stroke="#fff" stroke-width="3"/><circle cx="86" cy="42" r="16" fill="#4f465e" stroke="#fff" stroke-width="3"/><circle cx="34" cy="42" r="8" fill="#ff2a85"/><circle cx="86" cy="42" r="8" fill="#ff2a85"/><ellipse cx="60" cy="68" rx="34" ry="30" fill="#4f465e" stroke="#fff" stroke-width="3.5"/><circle cx="46" cy="60" r="6" fill="#ff2a85"/><circle cx="74" cy="60" r="6" fill="#ff2a85"/><polygon points="52,74 68,74 60,84" fill="#ff2a85" stroke="#fff" stroke-width="2"/><path d="M22 74 L44 74 M22 82 L44 78 M98 74 L76 74 M98 82 L76 78" stroke="#00f0ff" stroke-width="3" stroke-linecap="round"/></svg>';
-    bossSprite.innerHTML = RAT_KING_SVG;
+    const RAT_KING_IMAGE = '/ratking.png';
+    bossSprite.innerHTML = '<img src="' + RAT_KING_IMAGE + '" alt="Rat King" />';
 
-    const CHARACTER_LIST = ['cat', 'plug', 'bat', 'frank', 'reaper'];
+    const CHARACTER_LIST = ['cat', 'plug', 'bat', 'frank', 'doll', 'reaper'];
+    const CHAR_CLASSES = ['char-cat', 'char-plug', 'char-bat', 'char-frank', 'char-doll', 'char-reaper'];
     const ANIM_CLASSES = [
       'anim-wave', 'anim-dance', 'anim-jump', 'anim-spin', 'anim-attack',
       'anim-scoot', 'anim-hug', 'anim-hi5', 'anim-bonk', 'anim-yeet',
@@ -667,19 +698,24 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       return CHARACTER_LIST[hash % CHARACTER_LIST.length];
     }
 
+    function renderSprite(charKey) {
+      const src = CHARACTER_IMAGES[charKey] || CHARACTER_IMAGES.cat;
+      return '<img src="' + src + '" alt="' + charKey + '" />';
+    }
+
     function spawnOrUpdateAvatar(username, text, forcedChar) {
       const key = String(username || 'viewer').toLowerCase();
       let entry = avatarsByUser.get(key);
-      const charKey = (forcedChar && CHARACTER_SVGS[forcedChar]) ? forcedChar : (entry ? entry.charKey : pickCharacter(username));
+      const charKey = (forcedChar && CHARACTER_IMAGES[forcedChar]) ? forcedChar : (entry ? entry.charKey : pickCharacter(username));
 
       if (!entry) {
         const el = document.createElement('div');
-        el.className = 'avatar';
+        el.className = 'avatar char-' + charKey;
         const bubble = document.createElement('div');
         bubble.className = 'bubble';
         const sprite = document.createElement('div');
         sprite.className = 'sprite';
-        sprite.innerHTML = CHARACTER_SVGS[charKey];
+        sprite.innerHTML = renderSprite(charKey);
         const nameplate = document.createElement('div');
         nameplate.className = 'nameplate';
         const nm = document.createElement('span');
@@ -707,9 +743,11 @@ const OVERLAY_HTML = `<!DOCTYPE html>
           if (oldest) oldest.el.remove();
           avatarsByUser.delete(oldestKey);
         }
-      } else if (forcedChar && CHARACTER_SVGS[forcedChar]) {
+      } else if (forcedChar && CHARACTER_IMAGES[forcedChar]) {
         entry.charKey = forcedChar;
-        entry.sprite.innerHTML = CHARACTER_SVGS[forcedChar];
+        entry.el.classList.remove(...CHAR_CLASSES);
+        entry.el.classList.add('char-' + forcedChar);
+        entry.sprite.innerHTML = renderSprite(forcedChar);
         entry.role.textContent = forcedChar;
       }
 
@@ -805,6 +843,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       spawnOrUpdateAvatar('Plug', 'Powered up!', 'plug');
       spawnOrUpdateAvatar('Bat', 'Flapping in!', 'bat');
       spawnOrUpdateAvatar('Frank', 'Alive!', 'frank');
+      spawnOrUpdateAvatar('Doll', 'Pinned!', 'doll');
       spawnOrUpdateAvatar('Reaper', 'Ready.', 'reaper');
       startRatKingBoss();
     }
@@ -1059,6 +1098,7 @@ const CHAT_COMMAND_TRIGGERS = {
     '!plug': 'spawn_plug',
     '!bat': 'spawn_bat',
     '!frank': 'spawn_frank',
+    '!doll': 'spawn_doll',
     '!reaper': 'spawn_reaper',
     '!ratking': 'boss_ratking',
     '!boss': 'boss_ratking',
@@ -1144,6 +1184,24 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
     if (req.method === 'GET' && (urlPath === '/' || urlPath === '/dashboard')) { serveDashboard(res); return; }
     if (req.method === 'GET' && urlPath === '/overlay') { serveOverlay(res); return; }
+
+    if (req.method === 'GET' && STATIC_IMAGES[urlPath]) {
+        const asset = STATIC_IMAGES[urlPath];
+        const filePath = path.join(__dirname, asset.file);
+        fs.readFile(filePath, (err, data) => {
+            if (err) {
+                res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+                res.end('Image not found: ' + asset.file);
+                return;
+            }
+            res.writeHead(200, {
+                'Content-Type': asset.type,
+                'Cache-Control': 'public, max-age=86400'
+            });
+            res.end(data);
+        });
+        return;
+    }
 
     if (req.method === 'GET' && urlPath === '/health') {
         const expMs = currentToken ? decodeJwtExpMs(currentToken) : null;
