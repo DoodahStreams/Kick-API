@@ -1,0 +1,2977 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Voodoo Crew - Interactive OBS Stream Avatars</title>
+    <style>
+        *, *::before, *::after {
+            box-sizing: border-box;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            background: transparent;
+            color: #f1f5f9;
+        }
+
+        /* Background Modes */
+        body.bg-transparent { background-color: transparent; }
+        body.bg-greenscreen { background-color: #00FF00; }
+        body.bg-preview {
+            background: radial-gradient(circle at 50% 35%, #231538 0%, #120b20 70%, #090512 100%);
+        }
+        body.bg-preview::before {
+            content: "";
+            position: fixed;
+            inset: 0;
+            background-image:
+                linear-gradient(to right, rgba(168, 85, 247, 0.06) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(168, 85, 247, 0.06) 1px, transparent 1px);
+            background-size: 40px 40px;
+            pointer-events: none;
+            z-index: 0;
+        }
+
+        /* Canvas */
+        #avatarCanvas {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            display: block;
+            z-index: 5;
+            pointer-events: none;
+        }
+
+        /* Preview Watermark */
+        #previewWatermark {
+            position: fixed;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            pointer-events: none;
+            z-index: 1;
+            opacity: 0.5;
+        }
+        .watermark-box {
+            padding: 12px 20px;
+            border-radius: 16px;
+            border: 1px solid rgba(168, 85, 247, 0.35);
+            background: rgba(35, 15, 65, 0.45);
+            text-align: center;
+        }
+        .watermark-title {
+            margin: 0;
+            font-size: 17px;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            color: #e9d5ff;
+        }
+        .watermark-sub {
+            margin: 4px 0 0;
+            font-size: 12px;
+            color: rgba(216, 180, 254, 0.8);
+        }
+        kbd {
+            padding: 1px 6px;
+            background: #2e1065;
+            border: 1px solid #6b21a8;
+            border-radius: 4px;
+            font-size: 11px;
+            color: #f3e8ff;
+        }
+
+        /* Floating Top Toggle Bar */
+        #topTriggerZone {
+            position: fixed;
+            top: 12px;
+            left: 12px;
+            z-index: 100;
+            pointer-events: auto;
+        }
+        #togglePanelBtn {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 14px;
+            border-radius: 12px;
+            background: rgba(22, 14, 38, 0.96);
+            color: #f3e8ff;
+            border: 1px solid rgba(168, 85, 247, 0.55);
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            user-select: none;
+        }
+        #togglePanelBtn:hover { background: #24163d; }
+        #togglePanelBtn:active { transform: scale(0.97); }
+        #statusDot {
+            width: 9px;
+            height: 9px;
+            border-radius: 50%;
+            background: #c084fc;
+            display: inline-block;
+        }
+        .hotkey-pill {
+            font-size: 10px;
+            padding: 1px 6px;
+            border-radius: 5px;
+            background: #2e1065;
+            color: #d8b4fe;
+            border: 1px solid rgba(126, 34, 206, 0.6);
+        }
+
+        /* Control Panel Drawer */
+        #controlPanel {
+            position: fixed;
+            top: 56px;
+            left: 12px;
+            z-index: 90;
+            width: calc(100vw - 24px);
+            max-width: 440px;
+            max-height: calc(100vh - 72px);
+            overflow-y: auto;
+            border-radius: 16px;
+            background: rgba(19, 11, 33, 0.96);
+            border: 1px solid rgba(168, 85, 247, 0.45);
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+            padding: 16px;
+            pointer-events: auto;
+        }
+        .hidden { display: none !important; }
+
+        /* Panel Header */
+        .panel-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding-bottom: 12px;
+            border-bottom: 1px solid rgba(88, 28, 135, 0.55);
+        }
+        .panel-title {
+            margin: 0;
+            font-size: 17px;
+            font-weight: 800;
+            color: #e879f9;
+        }
+        .panel-subtitle {
+            margin: 2px 0 0;
+            font-size: 11px;
+            color: rgba(216, 180, 254, 0.75);
+        }
+        #obsCleanBtn {
+            padding: 6px 12px;
+            border-radius: 10px;
+            background: rgba(168, 85, 247, 0.22);
+            color: #e9d5ff;
+            border: 1px solid rgba(192, 132, 252, 0.45);
+            font-size: 11px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        #obsCleanBtn:hover { background: rgba(168, 85, 247, 0.38); }
+
+        /* Tabs */
+        .tab-bar {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 6px;
+            background: rgba(12, 7, 22, 0.85);
+            padding: 4px;
+            border-radius: 12px;
+            margin-top: 12px;
+            border: 1px solid rgba(88, 28, 135, 0.55);
+        }
+        .tab-btn {
+            padding: 7px 6px;
+            border: none;
+            border-radius: 8px;
+            background: transparent;
+            color: rgba(216, 180, 254, 0.75);
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .tab-btn:hover { color: #ffffff; }
+        .tab-btn.active {
+            background: #9333ea;
+            color: #ffffff;
+        }
+
+        /* Cards & Sections */
+        .tab-content { margin-top: 12px; }
+        .card {
+            background: rgba(12, 7, 22, 0.68);
+            border: 1px solid rgba(88, 28, 135, 0.5);
+            border-radius: 12px;
+            padding: 12px;
+            margin-bottom: 10px;
+        }
+        .card-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 8px;
+        }
+        .card-title {
+            font-size: 12px;
+            font-weight: 700;
+            color: #e9d5ff;
+        }
+        .badge {
+            font-size: 11px;
+            padding: 2px 8px;
+            border-radius: 999px;
+            background: rgba(168, 85, 247, 0.22);
+            color: #d8b4fe;
+            border: 1px solid rgba(168, 85, 247, 0.35);
+            font-weight: 600;
+        }
+
+        /* Quick Action Grid */
+        .action-grid {
+            display: grid;
+            grid-template-columns: repeat(5, 1fr);
+            gap: 5px;
+        }
+        .avatar-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 5px;
+            margin-top: 6px;
+        }
+        .act-btn {
+            padding: 7px 3px;
+            border-radius: 10px;
+            font-size: 10.5px;
+            font-weight: 600;
+            cursor: pointer;
+            border: 1px solid rgba(168, 85, 247, 0.4);
+            background: rgba(168, 85, 247, 0.16);
+            color: #e9d5ff;
+        }
+        .act-btn:hover { filter: brightness(1.2); }
+        .act-btn:active { transform: scale(0.96); }
+        .act-emerald { background: rgba(16, 185, 129, 0.18); border-color: rgba(16, 185, 129, 0.45); color: #6ee7b7; }
+        .act-sky { background: rgba(14, 165, 233, 0.18); border-color: rgba(14, 165, 233, 0.45); color: #7dd3fc; }
+        .act-rose { background: rgba(244, 63, 94, 0.18); border-color: rgba(244, 63, 94, 0.45); color: #fda4af; }
+        .act-amber { background: rgba(245, 158, 11, 0.18); border-color: rgba(245, 158, 11, 0.45); color: #fcd34d; }
+        .act-pink { background: rgba(236, 72, 153, 0.18); border-color: rgba(236, 72, 153, 0.45); color: #f9a8d4; }
+        .act-fuchsia { background: rgba(217, 70, 239, 0.18); border-color: rgba(217, 70, 239, 0.45); color: #f0abfc; }
+        .act-cyan { background: rgba(6, 182, 212, 0.18); border-color: rgba(6, 182, 212, 0.45); color: #67e8f9; }
+        .act-brown { background: rgba(180, 83, 9, 0.24); border-color: rgba(217, 119, 6, 0.5); color: #fde68a; }
+        .act-boss {
+            grid-column: span 5;
+            background: linear-gradient(90deg, rgba(220, 38, 38, 0.32), rgba(180, 83, 9, 0.36));
+            border-color: rgba(248, 113, 113, 0.65);
+            color: #fecaca;
+            font-size: 11.5px;
+            font-weight: 700;
+            padding: 8px;
+            margin-top: 2px;
+        }
+
+        /* Forms & Inputs */
+        .input-row {
+            display: flex;
+            gap: 6px;
+            margin-top: 6px;
+        }
+        input[type="text"], select {
+            padding: 8px 10px;
+            border-radius: 10px;
+            background: #180f29;
+            border: 1px solid rgba(107, 33, 168, 0.75);
+            color: #ffffff;
+            font-size: 12px;
+            outline: none;
+            min-width: 0;
+        }
+        input[type="text"]:focus, select:focus { border-color: #c084fc; }
+        .w-third { width: 34%; }
+        .flex-1 { flex: 1; }
+
+        .btn-primary {
+            padding: 8px 14px;
+            border-radius: 10px;
+            border: none;
+            background: #9333ea;
+            color: #ffffff;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .btn-primary:hover { background: #a855f7; }
+        .btn-emerald {
+            padding: 8px 14px;
+            border-radius: 10px;
+            border: none;
+            background: #059669;
+            color: #ffffff;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .btn-emerald:hover { background: #10b981; }
+        .btn-danger {
+            padding: 8px 12px;
+            border-radius: 10px;
+            border: none;
+            background: #e11d48;
+            color: #ffffff;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .btn-subtle {
+            padding: 5px 10px;
+            border-radius: 8px;
+            background: #2e1065;
+            color: #e9d5ff;
+            border: 1px solid rgba(107, 33, 168, 0.65);
+            font-size: 11px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .btn-subtle:hover { background: #881337; color: #fecdd3; }
+
+        /* Activity Feed */
+        #activityFeed {
+            height: 84px;
+            overflow-y: auto;
+            margin-top: 8px;
+            border-radius: 8px;
+            background: #090512;
+            border: 1px solid rgba(88, 28, 135, 0.55);
+            padding: 8px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 11px;
+            line-height: 1.45;
+            color: rgba(233, 213, 255, 0.9);
+        }
+
+        /* Toggle Rows & Sliders */
+        .row-between {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-size: 12px;
+            color: #e9d5ff;
+        }
+        .checkbox-label {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            cursor: pointer;
+            font-size: 12px;
+            color: #e9d5ff;
+        }
+        input[type="checkbox"] {
+            width: 15px;
+            height: 15px;
+            accent-color: #a855f7;
+            cursor: pointer;
+        }
+        input[type="range"] {
+            width: 100%;
+            margin-top: 4px;
+            accent-color: #a855f7;
+            cursor: pointer;
+        }
+        .slider-group { margin-bottom: 10px; }
+        .slider-group:last-child { margin-bottom: 0; }
+
+        /* Background Mode Grid */
+        .bg-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 8px;
+            margin-top: 8px;
+        }
+        .bg-mode-btn {
+            padding: 8px 6px;
+            border-radius: 10px;
+            border: 1px solid rgba(107, 33, 168, 0.7);
+            background: #180f29;
+            color: #e9d5ff;
+            font-size: 11px;
+            font-weight: 600;
+            cursor: pointer;
+            text-align: center;
+        }
+        .bg-mode-btn.active {
+            border-color: #c084fc;
+            background: rgba(88, 28, 135, 0.75);
+        }
+        .bg-sub {
+            display: block;
+            font-size: 10px;
+            font-weight: 400;
+            color: rgba(216, 180, 254, 0.65);
+            margin-top: 2px;
+        }
+
+        .helper-text {
+            margin: 4px 0 6px;
+            font-size: 11px;
+            color: rgba(216, 180, 254, 0.75);
+            line-height: 1.4;
+        }
+        .mono-code {
+            font-family: ui-monospace, monospace;
+            color: #6ee7b7;
+        }
+        .cheat-sheet {
+            font-size: 11px;
+            color: rgba(216, 180, 254, 0.8);
+            line-height: 1.5;
+        }
+        .cheat-sheet p { margin: 3px 0; }
+        .c-purple { color: #c084fc; font-family: monospace; }
+        .c-sky { color: #38bdf8; font-family: monospace; }
+        .c-rose { color: #fb7185; font-family: monospace; }
+        .c-pink { color: #f472b6; font-family: monospace; }
+        .c-amber { color: #fbbf24; font-family: monospace; }
+        .c-emerald { color: #34d399; font-family: monospace; }
+
+        /* Scrollbar */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.5); border-radius: 999px; }
+        ::-webkit-scrollbar-thumb { background: rgba(168, 85, 247, 0.45); border-radius: 999px; }
+    </style>
+</head>
+<body class="bg-preview">
+
+    <!-- Fullscreen Interactive Avatar Stage Canvas -->
+    <canvas id="avatarCanvas"></canvas>
+
+    <!-- Subtle Preview Watermark -->
+    <div id="previewWatermark">
+        <div class="watermark-box">
+            <p class="watermark-title">VOODOO CREW &bull; OBS STREAM OVERLAY</p>
+            <p class="watermark-sub">Switch Background to <strong style="color:#34d399;">Transparent</strong> for OBS Browser Source &bull; Press <kbd>H</kbd> to hide UI</p>
+        </div>
+    </div>
+
+    <!-- Floating Toggle Pill -->
+    <div id="topTriggerZone">
+        <button id="togglePanelBtn" type="button" data-action="toggle-panel" title="Toggle Control Panel (Hotkey: H)">
+            <span id="statusDot"></span>
+            <span id="toggleBtnLabel">Hide Controls</span>
+            <span class="hotkey-pill">H</span>
+        </button>
+    </div>
+
+    <!-- Collapsible Streamer Control & Simulator Drawer -->
+    <aside id="controlPanel">
+        <!-- Header -->
+        <div class="panel-header">
+            <div>
+                <h1 class="panel-title">Voodoo Crew Stream Overlay</h1>
+                <p class="panel-subtitle">Exact Image Avatars &bull; Live Chat Driven</p>
+            </div>
+            <button id="obsCleanBtn" type="button" data-action="obs-clean">OBS Clean Mode</button>
+        </div>
+
+        <!-- Navigation Tabs -->
+        <div class="tab-bar">
+            <button type="button" data-tab="simulator" class="tab-btn active">Simulator</button>
+            <button type="button" data-tab="connect" class="tab-btn">Live Chat</button>
+            <button type="button" data-tab="settings" class="tab-btn">OBS Settings</button>
+        </div>
+
+        <!-- TAB 1: SIMULATOR & COMMANDS -->
+        <div id="tab-simulator" class="tab-content">
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title">Switch / Test Avatar Types</span>
+                    <span id="chatterCountBadge" class="badge">0 Active</span>
+                </div>
+                <div class="avatar-grid">
+                    <button type="button" data-quick-cmd="!avatar cat" class="act-btn">🐱 Cat</button>
+                    <button type="button" data-quick-cmd="!avatar bat" class="act-btn act-cyan">🦇 Bat</button>
+                    <button type="button" data-quick-cmd="!avatar doll" class="act-btn act-emerald">🧵 Voodoo Doll</button>
+                    <button type="button" data-quick-cmd="!avatar reaper" class="act-btn act-sky">💀 Reaper</button>
+                    <button type="button" data-quick-cmd="!avatar frank" class="act-btn act-emerald">🧟 Frank</button>
+                    <button type="button" data-quick-cmd="!avatar plug" class="act-btn act-pink">🔌 Plug</button>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title">Quick Trigger Actions</span>
+                </div>
+                <div class="action-grid">
+                    <button type="button" data-action="spawn" class="act-btn act-emerald">+ Spawn</button>
+                    <button type="button" data-quick-cmd="!jump" class="act-btn act-cyan">⬆️ !jump</button>
+                    <button type="button" data-quick-cmd="!fish" class="act-btn act-sky">🎣 !fish</button>
+                    <button type="button" data-quick-cmd="!fight" class="act-btn act-rose">⚔️ !fight</button>
+                    <button type="button" data-quick-cmd="!scoot" class="act-btn act-amber">🐾 !scoot</button>
+                    <button type="button" data-quick-cmd="!poop" class="act-btn act-brown">💩 !poop</button>
+                    <button type="button" data-quick-cmd="!sleep" class="act-btn">💤 !sleep</button>
+                    <button type="button" data-quick-cmd="!dance" class="act-btn act-amber">🎵 !dance</button>
+                    <button type="button" data-quick-cmd="!hug" class="act-btn act-pink">💜 !hug</button>
+                    <button type="button" data-quick-cmd="!color purple" class="act-btn act-fuchsia">🎨 !color</button>
+                    <button type="button" data-quick-cmd="!wave" class="act-btn act-cyan">👋 !wave</button>
+                    <button type="button" data-quick-cmd="!sit" class="act-btn">🪑 !sit</button>
+                    <button type="button" data-quick-cmd="!spin" class="act-btn act-fuchsia">🌀 !spin</button>
+                    <button type="button" data-quick-cmd="!fart" class="act-btn act-emerald">💨 !fart</button>
+                    <button type="button" data-quick-cmd="!explode" class="act-btn act-rose">💥 !explode</button>
+                    <button type="button" data-quick-cmd="!sling" class="act-btn act-sky">🚀 !sling</button>
+                    <button type="button" data-quick-cmd="!bonk" class="act-btn act-amber">🔨 !bonk</button>
+                    <button type="button" data-quick-cmd="!poke" class="act-btn act-cyan">👉 !poke</button>
+                    <button type="button" data-quick-cmd="!highfive" class="act-btn act-emerald">✋ !hi5</button>
+                    <button type="button" data-quick-cmd="!climb" class="act-btn act-pink">🧗 !climb</button>
+                    <button type="button" data-quick-cmd="!battle" class="act-btn act-boss">🐀 !battle (Spawn / Attack 3x Boss)</button>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title">Streamer Crowd Events (Batch 2)</span>
+                    <span class="badge" style="color:#fde68a; border-color:rgba(245,158,11,0.45); background:rgba(245,158,11,0.16);">voodoogirl</span>
+                </div>
+                <div class="action-grid" style="grid-template-columns: repeat(3, 1fr);">
+                    <button type="button" data-streamer-cmd="!mass dance" class="act-btn act-amber">💃 !mass dance</button>
+                    <button type="button" data-streamer-cmd="!earthquake" class="act-btn act-rose">🌋 !earthquake</button>
+                    <button type="button" data-streamer-cmd="!ufo" class="act-btn act-emerald">🛸 !ufo</button>
+                    <button type="button" data-streamer-cmd="!bomb" class="act-btn act-rose">💣 !bomb</button>
+                    <button type="button" data-streamer-cmd="!spotlight" class="act-btn act-amber">🔦 !spotlight</button>
+                    <button type="button" data-streamer-cmd="!race" class="act-btn act-cyan">🏁 !race</button>
+                </div>
+            </div>
+
+            <div class="card">
+                <span class="card-title">Test Chat Message / Command</span>
+                <div class="input-row">
+                    <input id="simUser" type="text" value="HexKitty" placeholder="Username" class="w-third">
+                    <input id="simMsg" type="text" placeholder="Try !avatar doll, !battle, !scoot..." class="flex-1">
+                    <button id="simSendBtn" type="button" data-action="sim-send" class="btn-primary">Send</button>
+                </div>
+                <div id="activityFeed">
+                    <div style="color:#a855f7; font-style:italic;">Voodoo Circle active. Crew prowling...</div>
+                </div>
+            </div>
+
+            <div class="card row-between">
+                <label class="checkbox-label">
+                    <input id="demoModeToggle" type="checkbox" checked>
+                    <span>Auto-Simulate Demo Avatars</span>
+                </label>
+                <button id="btnClearAll" type="button" data-action="clear-all" class="btn-subtle">Clear All</button>
+            </div>
+
+            <div class="card cheat-sheet">
+                <p style="font-weight:700; color:#e9d5ff;">Supported Viewer Commands:</p>
+                <p><span class="c-emerald">!avatar cat / bat / doll / reaper / frank / plug</span></p>
+                <p><span class="c-rose">!battle</span> (Spawn 3x Rat King Boss &amp; attack to drain HP!)</p>
+                <p><span class="c-purple">!join</span>, <span class="c-purple">!jump</span>, <span class="c-purple">!run</span>, <span class="c-purple">!walk</span>, <span class="c-purple">!sleep</span>, <span class="c-purple">!wake</span></p>
+                <p><span class="c-amber">!scoot</span> &bull; <span class="c-amber">!poop</span> &bull; <span class="c-sky">!fish</span> &bull; <span class="c-rose">!fight @user</span> &bull; <span class="c-pink">!hug @user</span> &bull; <span class="c-amber">!dance</span></p>
+                <p><span class="c-emerald">!color purple/crimson/cyan/gold/pink...</span></p>
+                <p><span class="c-sky">!wave</span>, <span class="c-sky">!sit</span>, <span class="c-sky">!spin</span>, <span class="c-sky">!fart</span>, <span class="c-sky">!explode</span>, <span class="c-sky">!sling</span></p>
+                <p><span class="c-pink">!bonk @user</span>, <span class="c-pink">!poke @user</span>, <span class="c-pink">!highfive @user</span>, <span class="c-pink">!climb @user</span></p>
+                <p><span class="c-amber">Streamer (voodoogirl):</span> !mass &lt;action&gt;, !earthquake, !ufo, !bomb, !spotlight, !race</p>
+            </div>
+        </div>
+
+        <!-- TAB 2: LIVE STREAM CHAT INTEGRATION -->
+        <div id="tab-connect" class="tab-content hidden">
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title" style="color:#d8b4fe;">🟣 Twitch Live Chat (Zero-Auth IRC)</span>
+                    <span id="twitchStatus" style="font-size:11px; color:#94a3b8;">Disconnected</span>
+                </div>
+                <p class="helper-text">Connects anonymously via Twitch WebSocket IRC. Just enter your channel name!</p>
+                <div class="input-row">
+                    <input id="twitchChannelInput" type="text" placeholder="e.g. your_twitch_channel" class="flex-1">
+                    <button id="twitchConnectBtn" type="button" data-action="connect-twitch" class="btn-primary">Connect</button>
+                </div>
+            </div>
+
+            <div class="card" style="border-color: rgba(16, 185, 129, 0.4);">
+                <div class="card-header">
+                    <span class="card-title" style="color:#6ee7b7;">🟢 Kick Live Chat (Bridge)</span>
+                    <span id="kickStatus" style="font-size:11px; color:#94a3b8;">Disconnected</span>
+                </div>
+                <p class="helper-text">Receives live messages &amp; posts game outcomes via <span class="mono-code">kick_bridge.js</span> for <strong style="color:#e9d5ff;">voodoogirl</strong>.</p>
+                <div class="input-row">
+                    <input id="kickBridgeUrlInput" type="text" value="ws://127.0.0.1:8787" placeholder="ws://127.0.0.1:8787" class="flex-1 mono-code">
+                    <button id="kickConnectBtn" type="button" data-action="connect-kick" class="btn-emerald">Connect</button>
+                    <button id="kickDisconnectBtn" type="button" data-action="disconnect-kick" class="btn-danger hidden">Stop</button>
+                </div>
+                <label class="checkbox-label" style="margin-top:8px;">
+                    <input id="postOutcomesToggle" type="checkbox" checked>
+                    <span>Post Fight, Fishing &amp; Boss Outcomes to Kick Chat</span>
+                </label>
+                <p class="helper-text" style="margin-top:6px; margin-bottom:0;">Run <span class="mono-code">start_kick_bridge.bat</span> to stream Kick chat into OBS.</p>
+            </div>
+
+            <div class="card" style="background: rgba(59, 7, 100, 0.35);">
+                <p style="margin:0 0 4px; font-size:11px; font-weight:700; color:#e9d5ff;">💡 Pro OBS Browser Source Tip:</p>
+                <p class="helper-text" style="margin:0;">Pass URL parameters directly in OBS:<br>
+                <code style="display:block; margin-top:4px; padding:4px 6px; background:#090512; border-radius:6px; font-size:10px; color:#6ee7b7; word-break:break-all;">?bg=transparent&amp;demo=0&amp;ui=0</code></p>
+            </div>
+        </div>
+
+        <!-- TAB 3: APPEARANCE & OBS SETTINGS -->
+        <div id="tab-settings" class="tab-content hidden">
+            <div class="card">
+                <span class="card-title">Canvas Background Mode</span>
+                <div class="bg-grid">
+                    <button type="button" data-bg="transparent" class="bg-mode-btn">
+                        Transparent<span class="bg-sub">(OBS Default)</span>
+                    </button>
+                    <button type="button" data-bg="greenscreen" class="bg-mode-btn" style="color:#34d399;">
+                        Chroma Key<span class="bg-sub">(#00FF00)</span>
+                    </button>
+                    <button type="button" data-bg="preview" class="bg-mode-btn active">
+                        Dark Studio<span class="bg-sub">(Preview)</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="slider-group">
+                    <div class="row-between">
+                        <span>Avatar Scale</span>
+                        <span id="scaleVal" class="mono-code" style="color:#c084fc;">1.0x</span>
+                    </div>
+                    <input id="scaleSlider" type="range" min="0.6" max="2.0" step="0.1" value="1.0">
+                </div>
+
+                <div class="slider-group">
+                    <div class="row-between">
+                        <span>Base Walk Speed</span>
+                        <span id="speedVal" class="mono-code" style="color:#c084fc;">65 px/s</span>
+                    </div>
+                    <input id="speedSlider" type="range" min="25" max="160" step="5" value="65">
+                </div>
+
+                <div class="slider-group">
+                    <div class="row-between">
+                        <span>Chat Bubble Duration</span>
+                        <span id="bubbleDurVal" class="mono-code" style="color:#c084fc;">5.5s</span>
+                    </div>
+                    <input id="bubbleDurSlider" type="range" min="2" max="15" step="0.5" value="5.5">
+                </div>
+
+                <div class="slider-group">
+                    <div class="row-between">
+                        <span>Bottom Floor Offset</span>
+                        <span id="floorVal" class="mono-code" style="color:#c084fc;">14 px</span>
+                    </div>
+                    <input id="floorSlider" type="range" min="0" max="150" step="2" value="14">
+                </div>
+
+                <div class="slider-group">
+                    <div class="row-between">
+                        <span>Inactivity Despawn</span>
+                        <span id="timeoutVal" class="mono-code" style="color:#c084fc;">10 min</span>
+                    </div>
+                    <input id="timeoutSlider" type="range" min="1" max="60" step="1" value="10">
+                </div>
+            </div>
+
+            <div class="card">
+                <label class="row-between" style="cursor:pointer; margin-bottom:8px;">
+                    <span>Show Chat Speech Bubbles</span>
+                    <input id="bubblesToggle" type="checkbox" checked>
+                </label>
+                <label class="row-between" style="cursor:pointer;">
+                    <span>Show Ground Shadows</span>
+                    <input id="shadowsToggle" type="checkbox" checked>
+                </label>
+            </div>
+        </div>
+    </aside>
+
+    <script>
+    (() => {
+        const canvas = document.getElementById('avatarCanvas');
+        const ctx = canvas.getContext('2d');
+
+        const AVATAR_TYPES = ['cat', 'bat', 'doll', 'reaper', 'frank', 'plug'];
+        const AVATAR_ALIASES = {
+            cat: 'cat', voodoocat: 'cat', kitty: 'cat',
+            bat: 'bat',
+            doll: 'doll', voodoo: 'doll', voodoodoll: 'doll',
+            reaper: 'reaper', grim: 'reaper', skeleton: 'reaper', death: 'reaper',
+            frank: 'frank', frankenstein: 'frank', monster: 'frank', zombie: 'frank',
+            plug: 'plug', buttplug: 'plug'
+        };
+
+        /* =====================================================================
+           EXACT AVATAR IMAGE FILES (Placed in the same folder as this HTML)
+           ===================================================================== */
+        const AVATAR_FILES = {
+            cat: 'Voodoo Large Cat_3.jpg',
+            bat: 'bat.png',
+            doll: 'doll.jpg',
+            reaper: 'repear.png',
+            frank: 'frank.jpg',
+            plug: 'Butt Plug.png'
+        };
+
+        const AVATAR_IMAGES = {};
+        for (const [key, src] of Object.entries(AVATAR_FILES)) {
+            const img = new Image();
+            img.src = src;
+            AVATAR_IMAGES[key] = img;
+        }
+
+        const COLOR_MAP = {
+            purple: '#6d28d9', voodoo: '#6d28d9', violet: '#7c3aed',
+            fuchsia: '#c026d3', pink: '#ec4899', magenta: '#db2777',
+            crimson: '#dc2626', red: '#ef4444', rose: '#f43f5e',
+            toxic: '#10b981', green: '#22c55e', emerald: '#059669', lime: '#84cc16',
+            cyan: '#06b6d4', sky: '#0ea5e9', blue: '#3b82f6', indigo: '#4f46e5',
+            gold: '#eab308', amber: '#f59e0b', orange: '#f97316',
+            white: '#e2e8f0', silver: '#94a3b8'
+        };
+
+        const FISH_LOOT = [
+            { name: 'Phantom Minnow', emoji: '🐟', rarity: '#c4b5fd', weight: 34 },
+            { name: 'Hexed Koi', emoji: '🐠', rarity: '#a855f7', weight: 26 },
+            { name: 'Cursed Puffer', emoji: '🐡', rarity: '#f472b6', weight: 18 },
+            { name: 'Sunken Skull Mug', emoji: '💀', rarity: '#e2e8f0', weight: 14 },
+            { name: 'Amethyst Soul Gem', emoji: '🔮', rarity: '#c084fc', weight: 8 },
+            { name: 'SPECTRAL LEVIATHAN', emoji: '🐉', rarity: '#facc15', weight: 3 }
+        ];
+
+        const DEMO_CREW = [
+            { name: 'VoodooGirl', type: 'cat', accent: '#6d28d9' },
+            { name: 'HexDoll', type: 'doll', accent: '#ec4899' },
+            { name: 'FlappyBat', type: 'bat', accent: '#a855f7' },
+            { name: 'GrimVibes', type: 'reaper', accent: '#38bdf8' },
+            { name: 'Frankie', type: 'frank', accent: '#84cc16' },
+            { name: 'Pluggy', type: 'plug', accent: '#f43f5e' }
+        ];
+
+        const DEMO_CHATS = [
+            'Spooky vibes tonight 🔮', 'Try !avatar doll, bat, reaper, frank, or plug!',
+            'Type !battle to fight the Rat King! 🐀', 'Summoning good RNG 🪡',
+            'Hype in chat!! 🔥', 'Peace out mortals ✌️💀'
+        ];
+
+        const config = {
+            scale: 1.5,
+            baseSpeed: 65,
+            bubbleDuration: 5.5,
+            floorOffset: 14,
+            inactivityMinutes: 20,
+            showBubbles: false,
+            showShadows: true,
+            demoMode: false,
+            postOutcomesToChat: true,
+            bgMode: 'preview',
+            uiVisible: true
+        };
+
+        class Particle {
+            constructor(opts) {
+                this.x = opts.x;
+                this.y = opts.y;
+                this.vx = opts.vx || 0;
+                this.vy = opts.vy || 0;
+                this.gravity = opts.gravity || 0;
+                this.life = opts.life || 1.0;
+                this.maxLife = this.life;
+                this.size = opts.size || 6;
+                this.color = opts.color || '#c084fc';
+                this.text = opts.text || null;
+                this.type = opts.type || 'circle';
+                this.rotation = opts.rotation || 0;
+                this.vRot = opts.vRot || 0;
+            }
+            update(dt) {
+                this.x += this.vx * dt;
+                this.y += this.vy * dt;
+                this.vy += this.gravity * dt;
+                this.rotation += this.vRot * dt;
+                this.life -= dt;
+            }
+            draw(ctx) {
+                const alpha = Math.max(0, Math.min(1, this.life / this.maxLife));
+                ctx.save();
+                ctx.globalAlpha = alpha;
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.rotation);
+
+                if (this.type === 'text' && this.text) {
+                    ctx.font = `800 ${Math.round(this.size)}px system-ui, sans-serif`;
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.lineWidth = 4;
+                    ctx.strokeStyle = 'rgba(12, 7, 22, 0.94)';
+                    ctx.strokeText(this.text, 0, 0);
+                    ctx.fillStyle = this.color;
+                    ctx.fillText(this.text, 0, 0);
+                } else if (this.type === 'ring') {
+                    const progress = 1 - alpha;
+                    const radius = this.size * (0.4 + progress * 1.4);
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, radius, radius * 0.35, 0, 0, Math.PI * 2);
+                    ctx.strokeStyle = this.color;
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                } else {
+                    ctx.fillStyle = this.color;
+                    ctx.beginPath();
+                    ctx.arc(0, 0, this.size, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                ctx.restore();
+            }
+        }
+
+        /* =====================================================================
+           3x GIANT SEWER RAT KING BOSS
+           Uses transparent PNG cutout: Gemini_Generated_Image_3ed580bbc117b71f.png
+           ===================================================================== */
+        const BOSS_IMG = new Image();
+        BOSS_IMG.src = 'Gemini_Generated_Image_3ed580bbc117b71f.png';
+
+        class RatKingBoss {
+            constructor() {
+                this.name = 'SEWER RAT KING';
+                this.maxHp = 1500;
+                this.hp = this.maxHp;
+                this.displayHp = this.maxHp;
+                this.x = canvas.width * 0.5;
+                this.y = 320;
+                this.vy = 0;
+                this.facing = -1;
+                this.animTime = 0;
+                this.hitFlash = 0;
+                this.shakeTimer = 0;
+                this.stompTimer = 6.5;
+                this.state = 'entering';
+                this.defeatTimer = 0;
+                this.damageByUser = new Map();
+            }
+
+            takeDamage(attackerName, amount, isCrit = false) {
+                if (this.state !== 'active') return;
+                this.hp = Math.max(0, this.hp - amount);
+                this.hitFlash = 0.92;
+                this.shakeTimer = 0.3;
+
+                const prev = this.damageByUser.get(attackerName) || 0;
+                this.damageByUser.set(attackerName, prev + amount);
+
+                const floorY = app.getFloorY();
+                const hitY = floorY - 125 * config.scale;
+                app.spawnBurst(
+                    this.x + (Math.random() - 0.5) * 65 * config.scale,
+                    hitY + (Math.random() - 0.5) * 55 * config.scale,
+                    isCrit ? '#facc15' : '#e879f9',
+                    isCrit ? 18 : 10
+                );
+
+                app.particles.push(new Particle({
+                    x: this.x + (Math.random() - 0.5) * 70 * config.scale,
+                    y: hitY - 25 * config.scale,
+                    vx: (Math.random() - 0.5) * 45,
+                    vy: -75 - Math.random() * 35,
+                    life: 1.15,
+                    size: (isCrit ? 22 : 16) * config.scale,
+                    color: isCrit ? '#facc15' : '#fb7185',
+                    text: isCrit ? `💥 CRIT -${amount}!` : `⚔️ -${amount}`,
+                    type: 'text'
+                }));
+
+                if (this.hp <= 0) this.triggerDefeat();
+            }
+
+            triggerDefeat() {
+                this.state = 'defeated';
+                this.defeatTimer = 3.2;
+                const floorY = app.getFloorY();
+
+                let mvpName = 'The Voodoo Crew';
+                let topDmg = 0;
+                for (const [user, dmg] of this.damageByUser.entries()) {
+                    if (dmg > topDmg) { topDmg = dmg; mvpName = user; }
+                }
+
+                const defeatMsg = `🏆 ${this.name} DEFEATED! MVP: ${mvpName} (${topDmg} DMG)!`;
+                app.logActivity(defeatMsg);
+                app.sendToKickChat(defeatMsg, true);
+
+                for (let i = 0; i < 36; i++) {
+                    const angle = Math.random() * Math.PI * 2;
+                    const speed = 80 + Math.random() * 220;
+                    app.particles.push(new Particle({
+                        x: this.x,
+                        y: floorY - 120 * config.scale,
+                        vx: Math.cos(angle) * speed,
+                        vy: Math.sin(angle) * speed - 120,
+                        gravity: 340,
+                        life: 1.8 + Math.random() * 0.8,
+                        size: 6 * config.scale,
+                        color: i % 2 === 0 ? '#facc15' : '#c084fc'
+                    }));
+                }
+
+                app.particles.push(new Particle({
+                    x: this.x,
+                    y: floorY - 210 * config.scale,
+                    vy: -35,
+                    life: 3.4,
+                    size: 20 * config.scale,
+                    color: '#facc15',
+                    text: `🏆 BOSS SLAIN! MVP: ${mvpName}`,
+                    type: 'text'
+                }));
+
+                for (const av of app.avatars.values()) {
+                    av.jump(340);
+                    av.setBadge('🏆 Boss Slayer!', 5);
+                }
+            }
+
+            update(dt) {
+                this.animTime += dt;
+                this.displayHp += (this.hp - this.displayHp) * Math.min(1, dt * 10);
+                if (this.hitFlash > 0) this.hitFlash = Math.max(0, this.hitFlash - dt);
+                if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+
+                const floorY = app.getFloorY();
+
+                if (this.state === 'entering') {
+                    this.y += this.vy * dt;
+                    this.vy -= 1400 * dt;
+                    if (this.y <= 0) {
+                        this.y = 0;
+                        this.vy = 0;
+                        this.state = 'active';
+                        this.shakeTimer = 0.45;
+                        app.spawnBurst(this.x, floorY, '#d97706', 24);
+                        app.particles.push(new Particle({
+                            x: this.x, y: floorY - 4, life: 1.1,
+                            size: 65 * config.scale, color: '#f59e0b', type: 'ring'
+                        }));
+                    }
+                    return;
+                }
+
+                if (this.state === 'defeated') {
+                    this.defeatTimer -= dt;
+                    if (this.defeatTimer <= 0) app.boss = null;
+                    return;
+                }
+
+                const minX = 135 * config.scale;
+                const maxX = Math.max(minX + 60, canvas.width - 135 * config.scale);
+                this.x += this.facing * 22 * dt;
+                if (this.x <= minX) { this.x = minX; this.facing = 1; }
+                else if (this.x >= maxX) { this.x = maxX; this.facing = -1; }
+
+                this.stompTimer -= dt;
+                if (this.stompTimer <= 0) {
+                    this.stompTimer = 7.5 + Math.random() * 3.0;
+                    this.shakeTimer = 0.4;
+                    app.particles.push(new Particle({
+                        x: this.x, y: floorY - 4, life: 1.0,
+                        size: 85 * config.scale, color: '#ef4444', type: 'ring'
+                    }));
+                    app.particles.push(new Particle({
+                        x: this.x, y: floorY - 160 * config.scale, vy: -30, life: 1.3,
+                        size: 16 * config.scale, color: '#fca5a5', text: '💢 RAT STOMP!', type: 'text'
+                    }));
+                    for (const av of app.avatars.values()) {
+                        if (Math.abs(av.x - this.x) < 175 * config.scale && av.y <= 2) {
+                            av.jump(310);
+                        }
+                    }
+                }
+            }
+
+            draw(ctx) {
+                const baseS = config.scale;
+                const floorY = app.getFloorY();
+                const shakeX = this.shakeTimer > 0 ? (Math.random() - 0.5) * 14 : 0;
+                const shakeY = this.shakeTimer > 0 ? (Math.random() - 0.5) * 8 : 0;
+                const drawX = this.x + shakeX;
+                const drawY = floorY - this.y + shakeY;
+
+                const targetH = 260 * baseS;
+                const aspect = (BOSS_IMG.complete && BOSS_IMG.naturalHeight > 0)
+                    ? (BOSS_IMG.naturalWidth / BOSS_IMG.naturalHeight)
+                    : 0.667;
+                const drawW = targetH * aspect;
+
+                ctx.save();
+
+                if (config.showShadows) {
+                    const shadowScale = Math.max(0.4, 1 - this.y / 320);
+                    ctx.fillStyle = 'rgba(8, 4, 16, 0.55)';
+                    ctx.beginPath();
+                    ctx.ellipse(drawX, floorY + 3 * baseS, drawW * 0.42 * shadowScale, 12 * baseS * shadowScale, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                ctx.translate(drawX, drawY);
+
+                if (this.state === 'defeated') {
+                    const p = Math.max(0, Math.min(1, 1 - this.defeatTimer / 3.2));
+                    ctx.globalAlpha = Math.max(0, 1 - p * 1.15);
+                    ctx.rotate(this.facing * p * 0.45);
+                }
+
+                this.drawBossHud(ctx, baseS, targetH);
+
+                const breathe = Math.sin(this.animTime * 2.8) * 3 * baseS;
+                ctx.translate(0, breathe);
+                ctx.scale(-this.facing, 1);
+
+                if (BOSS_IMG.complete && BOSS_IMG.naturalWidth > 0) {
+                    ctx.drawImage(BOSS_IMG, -drawW / 2, -targetH, drawW, targetH);
+                } else {
+                    ctx.fillStyle = '#3f3b3a';
+                    ctx.fillRect(-drawW / 2, -targetH, drawW, targetH);
+                }
+
+                if (this.hitFlash > 0) {
+                    ctx.globalCompositeOperation = 'source-atop';
+                    ctx.fillStyle = `rgba(255, 255, 255, ${this.hitFlash * 2.0})`;
+                    ctx.fillRect(-drawW / 2, -targetH, drawW, targetH);
+                }
+
+                ctx.restore();
+            }
+
+            drawBossHud(ctx, baseS, targetH) {
+                const topY = -targetH - 18 * baseS;
+                const barW = 190 * baseS;
+                const barH = 14 * baseS;
+                const pct = Math.max(0, Math.min(1, this.displayHp / this.maxHp));
+
+                ctx.save();
+                ctx.font = `900 ${Math.round(13 * baseS)}px system-ui, sans-serif`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'bottom';
+                ctx.lineWidth = 4;
+                ctx.strokeStyle = 'rgba(9, 6, 16, 0.95)';
+                ctx.strokeText(`🐀 ${this.name} (${Math.ceil(this.hp)}/${this.maxHp} HP)`, 0, topY - barH - 4 * baseS);
+                ctx.fillStyle = '#fde68a';
+                ctx.fillText(`🐀 ${this.name} (${Math.ceil(this.hp)}/${this.maxHp} HP)`, 0, topY - barH - 4 * baseS);
+
+                ctx.fillStyle = 'rgba(15, 10, 26, 0.92)';
+                ctx.strokeStyle = '#d97706';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.roundRect(-barW / 2, topY - barH, barW, barH, 6 * baseS);
+                ctx.fill();
+                ctx.stroke();
+
+                if (pct > 0) {
+                    const grad = ctx.createLinearGradient(-barW / 2, 0, barW / 2, 0);
+                    grad.addColorStop(0, '#dc2626');
+                    grad.addColorStop(0.6, '#ea580c');
+                    grad.addColorStop(1, '#facc15');
+                    ctx.fillStyle = grad;
+                    ctx.beginPath();
+                    ctx.roundRect(-barW / 2 + 2, topY - barH + 2, (barW - 4) * pct, barH - 4, 4 * baseS);
+                    ctx.fill();
+                }
+                ctx.restore();
+            }
+        }
+
+        class Avatar {
+            constructor(username, opts = {}) {
+                this.username = username;
+                this.key = username.toLowerCase();
+                this.isBroadcaster = this.key === 'voodoogirl';
+                const accentKeys = ['purple', 'violet', 'fuchsia', 'crimson', 'cyan', 'emerald', 'amber', 'pink'];
+                const h = this.hashInt(username);
+
+                this.avatarType = opts.type || (this.isBroadcaster ? 'cat' : AVATAR_TYPES[h % AVATAR_TYPES.length]);
+                this.accentColor = opts.accent || (this.isBroadcaster ? '#6d28d9' : COLOR_MAP[accentKeys[h % accentKeys.length]]);
+
+                const margin = 65;
+                this.x = margin + Math.random() * Math.max(100, canvas.width - margin * 2);
+                this.y = 0;
+                this.vy = 0;
+                this.facing = Math.random() < 0.5 ? 1 : -1;
+                this.speedMult = 1.0;
+
+                this.state = 'walk';
+                this.stateTimer = 2 + Math.random() * 4;
+                this.animTime = Math.random() * 10;
+                this.lastActive = Date.now();
+
+                this.targetAvatar = null;
+                this.fishTimer = 0;
+                this.poopX = 0;
+                this.poopCoverProgress = 0;
+                this.speechBubble = null;
+                this.speechTimer = 0;
+                this.statusBadge = null;
+                this.badgeTimer = 0;
+                this.particleTimer = 0;
+            }
+
+            hashInt(str) {
+                let h = 2166136261;
+                for (let i = 0; i < str.length; i++) {
+                    h ^= str.charCodeAt(i);
+                    h = Math.imul(h, 16777619);
+                }
+                return Math.abs(h);
+            }
+
+            touch() { this.lastActive = Date.now(); }
+
+            say(text) {
+                this.touch();
+                this.speechBubble = text.length > 52 ? text.slice(0, 49) + '...' : text;
+                this.speechTimer = config.bubbleDuration;
+            }
+
+            setBadge(text, duration = 4) {
+                this.statusBadge = text;
+                this.badgeTimer = duration;
+            }
+
+            jump(power = 340) {
+                this.touch();
+                if (this.state === 'sleep' || this.state === 'dazed') {
+                    this.state = 'idle';
+                    this.stateTimer = 1.5;
+                }
+                if (this.y <= 1) {
+                    this.vy = power;
+                    app.spawnBurst(this.x, app.getFloorY(), '#c084fc', 8);
+                }
+            }
+
+            startSleep() {
+                this.touch();
+                this.state = 'sleep';
+                this.stateTimer = 25;
+                this.targetAvatar = null;
+            }
+
+            wakeUp() {
+                this.touch();
+                if (this.state === 'sleep' || this.state === 'dazed') {
+                    this.state = 'idle';
+                    this.stateTimer = 1.5;
+                    this.jump(240);
+                }
+            }
+
+            startFish() {
+                this.touch();
+                this.state = 'fish';
+                this.fishTimer = 10.2 + Math.random() * 2.5;
+                this.targetAvatar = null;
+                this.setBadge('🎣 Soul Fishing...', 6);
+            }
+
+            startDance() {
+                this.touch();
+                this.state = 'dance';
+                this.stateTimer = 7.0;
+                this.targetAvatar = null;
+                this.setBadge('🎵 Vibing', 7);
+            }
+
+            startScoot() {
+                this.touch();
+                this.state = 'scoot';
+                this.stateTimer = 8.2;
+                this.targetAvatar = null;
+                this.setBadge('🐾 Itchy Butt!', 8.2);
+            }
+
+            startPoop() {
+                this.touch();
+                this.state = 'poop_dig';
+                this.stateTimer = 1.8;
+                this.poopX = this.x - this.facing * 12 * config.scale;
+                this.poopCoverProgress = 0;
+                this.targetAvatar = null;
+                this.setBadge('🐾 Digging spot...', 2);
+            }
+
+            startBossAttack() {
+                if (!app.boss || app.boss.state !== 'active') return;
+                this.touch();
+                this.state = 'boss_charge';
+                this.stateTimer = 4.0;
+                this.setBadge('⚔️ Attacking Boss!', 3);
+            }
+
+            startFightWith(opponent) {
+                if (!opponent || opponent === this) return;
+                this.touch();
+                opponent.touch();
+                this.state = 'fight_approach';
+                this.targetAvatar = opponent;
+                this.stateTimer = 8;
+                opponent.state = 'fight_approach';
+                opponent.targetAvatar = this;
+                opponent.stateTimer = 8;
+                this.setBadge('⚔️ Hex Duel!', 4);
+                opponent.setBadge('⚔️ Hex Duel!', 4);
+            }
+
+            startHugWith(target) {
+                if (!target || target === this) return;
+                this.touch();
+                this.state = 'hug_approach';
+                this.targetAvatar = target;
+                this.stateTimer = 7;
+            }
+
+            startWave() {
+                this.touch();
+                this.state = 'wave';
+                this.stateTimer = 3.2;
+                this.targetAvatar = null;
+                this.setBadge('👋 Hi!', 3.2);
+            }
+
+            startSit() {
+                this.touch();
+                this.state = 'sit';
+                this.stateTimer = 14.0;
+                this.targetAvatar = null;
+                this.setBadge('🪑 Chilling', 4);
+            }
+
+            startSpin() {
+                this.touch();
+                this.state = 'spin';
+                this.stateTimer = 1.6;
+                this.targetAvatar = null;
+                this.jump(240);
+                this.setBadge('🌀 Wheee!', 1.8);
+            }
+
+            startFart() {
+                this.touch();
+                this.state = 'idle';
+                this.stateTimer = 1.8;
+                this.vy = 260;
+                this.y = 4;
+                const floorY = app.getFloorY();
+                for (let i = 0; i < 12; i++) {
+                    app.particles.push(new Particle({
+                        x: this.x - this.facing * 14 * config.scale,
+                        y: floorY - 12 * config.scale,
+                        vx: -this.facing * (45 + Math.random() * 65),
+                        vy: -18 - Math.random() * 35,
+                        life: 0.9 + Math.random() * 0.4,
+                        size: (7 + Math.random() * 6) * config.scale,
+                        color: i % 2 === 0 ? 'rgba(132, 204, 22, 0.78)' : 'rgba(74, 222, 128, 0.65)'
+                    }));
+                }
+                app.particles.push(new Particle({
+                    x: this.x - this.facing * 24 * config.scale,
+                    y: floorY - 40 * config.scale,
+                    vy: -45, life: 1.2, size: 15 * config.scale,
+                    color: '#a3e635', text: '💨 PRRRT!', type: 'text'
+                }));
+                this.setBadge('😳 Excuse me...', 3);
+            }
+
+            startExplode() {
+                this.touch();
+                const floorY = app.getFloorY();
+                app.spawnBurst(this.x, floorY - 35 * config.scale, '#f97316', 24);
+                app.spawnBurst(this.x, floorY - 35 * config.scale, '#facc15', 16);
+                app.particles.push(new Particle({
+                    x: this.x, y: floorY - 62 * config.scale,
+                    vy: -50, life: 1.3, size: 22 * config.scale,
+                    color: '#ef4444', text: '💥 KABOOM!', type: 'text'
+                }));
+                this.vy = 420;
+                this.y = 6;
+                this.state = 'dazed';
+                this.stateTimer = 3.0;
+                this.setBadge('💨 Crispy', 3.5);
+            }
+
+            startSling() {
+                this.touch();
+                this.state = 'sling';
+                this.stateTimer = 2.4;
+                this.vy = 480;
+                this.y = 8;
+                this.facing = Math.random() < 0.5 ? 1 : -1;
+                this.setBadge('🚀 YEET!', 2.4);
+                app.particles.push(new Particle({
+                    x: this.x, y: app.getFloorY() - 55 * config.scale,
+                    vy: -40, life: 1.1, size: 17 * config.scale,
+                    color: '#38bdf8', text: '🚀 YEET!', type: 'text'
+                }));
+            }
+
+            startBonkWith(target) {
+                if (!target || target === this) return;
+                this.touch();
+                this.state = 'bonk_approach';
+                this.targetAvatar = target;
+                this.stateTimer = 7;
+            }
+
+            startPokeWith(target) {
+                if (!target || target === this) return;
+                this.touch();
+                this.state = 'poke_approach';
+                this.targetAvatar = target;
+                this.stateTimer = 7;
+            }
+
+            startHighfiveWith(target) {
+                if (!target || target === this) return;
+                this.touch();
+                this.state = 'highfive_approach';
+                this.targetAvatar = target;
+                this.stateTimer = 7;
+            }
+
+            startClimbWith(target) {
+                if (!target || target === this) return;
+                this.touch();
+                this.state = 'climb_approach';
+                this.targetAvatar = target;
+                this.stateTimer = 7;
+            }
+
+            update(dt) {
+                this.animTime += dt;
+                this.particleTimer += dt;
+
+                if (this.speechTimer > 0) {
+                    this.speechTimer -= dt;
+                    if (this.speechTimer <= 0) this.speechBubble = null;
+                }
+                if (this.badgeTimer > 0) {
+                    this.badgeTimer -= dt;
+                    if (this.badgeTimer <= 0) this.statusBadge = null;
+                }
+                if (this.y > 0 || this.vy > 0) {
+                    this.y += this.vy * dt;
+                    this.vy -= 980 * dt;
+                    if (this.y <= 0) { this.y = 0; this.vy = 0; }
+                }
+
+                const margin = 46 * config.scale;
+                const minX = margin;
+                const maxX = Math.max(minX + 40, canvas.width - margin);
+                const moveSpeed = config.baseSpeed * this.speedMult;
+
+                switch (this.state) {
+                    case 'idle':
+                        this.stateTimer -= dt;
+                        if (this.stateTimer <= 0) {
+                            const roll = Math.random();
+                            if (roll < 0.08) this.startScoot();
+                            else if (roll < 0.14) this.startPoop();
+                            else {
+                                this.state = 'walk';
+                                this.facing = Math.random() < 0.5 ? 1 : -1;
+                                this.stateTimer = 3 + Math.random() * 5;
+                            }
+                        }
+                        break;
+
+                    case 'walk':
+                        this.x += this.facing * moveSpeed * dt;
+                        if (this.x <= minX) { this.x = minX; this.facing = 1; }
+                        else if (this.x >= maxX) { this.x = maxX; this.facing = -1; }
+                        this.stateTimer -= dt;
+                        if (this.stateTimer <= 0) {
+                            const roll = Math.random();
+                            if (roll < 0.46) { this.state = 'idle'; this.stateTimer = 1.8 + Math.random() * 2.5; }
+                            else if (roll < 0.76) { this.facing *= -1; this.stateTimer = 2.5 + Math.random() * 4; }
+                            else if (roll < 0.88) { this.jump(265); this.stateTimer = 2 + Math.random() * 3; }
+                            else if (roll < 0.95) { this.startScoot(); }
+                            else { this.startPoop(); }
+                        }
+                        break;
+
+                    case 'boss_charge': {
+                        const boss = app.boss;
+                        if (!boss || boss.state !== 'active') {
+                            this.state = 'idle';
+                            this.stateTimer = 1.2;
+                            break;
+                        }
+                        const dx = boss.x - this.x;
+                        this.facing = dx >= 0 ? 1 : -1;
+                        const strikeRange = 64 * config.scale;
+                        if (Math.abs(dx) > strikeRange) {
+                            this.x += this.facing * (moveSpeed * 3.2) * dt;
+                        } else {
+                            const isCrit = Math.random() < 0.25;
+                            const dmg = isCrit ? Math.floor(24 + Math.random() * 14) : Math.floor(12 + Math.random() * 12);
+                            boss.takeDamage(this.username, dmg, isCrit);
+                            this.vy = 310;
+                            this.y = 4;
+                            this.x -= this.facing * 26 * config.scale;
+                            this.state = 'idle';
+                            this.stateTimer = 1.4;
+                        }
+                        this.stateTimer -= dt;
+                        if (this.stateTimer <= 0) this.state = 'idle';
+                        break;
+                    }
+
+                    case 'scoot': {
+                        this.stateTimer -= dt;
+                        const scootSpeed = moveSpeed * 0.65;
+                        this.x += this.facing * scootSpeed * dt;
+                        if (this.x <= minX) { this.x = minX; this.facing = 1; }
+                        else if (this.x >= maxX) { this.x = maxX; this.facing = -1; }
+
+                        if (this.particleTimer >= 0.22) {
+                            this.particleTimer = 0;
+                            app.particles.push(new Particle({
+                                x: this.x - this.facing * 8 * config.scale,
+                                y: app.getFloorY() - 3 * config.scale,
+                                vx: -this.facing * (18 + Math.random() * 20),
+                                vy: -12 - Math.random() * 16,
+                                life: 0.65,
+                                size: (3.5 + Math.random() * 3) * config.scale,
+                                color: 'rgba(216, 180, 254, 0.55)'
+                            }));
+                        }
+                        if (this.stateTimer <= 0) {
+                            this.jump(220);
+                            this.setBadge('😌 Ahhhhh Much better', 4.5);
+                            this.state = 'idle';
+                            this.stateTimer = 1.8;
+                        }
+                        break;
+                    }
+
+                    case 'poop_dig': {
+                        this.stateTimer -= dt;
+                        if (this.particleTimer >= 0.18) {
+                            this.particleTimer = 0;
+                            app.particles.push(new Particle({
+                                x: this.poopX + (Math.random() - 0.5) * 12 * config.scale,
+                                y: app.getFloorY() - 3 * config.scale,
+                                vx: -this.facing * (25 + Math.random() * 35),
+                                vy: -45 - Math.random() * 35,
+                                gravity: 240,
+                                life: 0.55,
+                                size: 3 * config.scale,
+                                color: '#a16207'
+                            }));
+                        }
+                        if (this.stateTimer <= 0) {
+                            this.state = 'poop_squat';
+                            this.stateTimer = 2.2;
+                            this.setBadge('💩 Hnnnng...', 2.2);
+                        }
+                        break;
+                    }
+
+                    case 'poop_squat': {
+                        this.stateTimer -= dt;
+                        if (this.stateTimer <= 0) {
+                            this.state = 'poop_cover';
+                            this.stateTimer = 2.6;
+                            this.poopCoverProgress = 0;
+                            this.x += this.facing * 18 * config.scale;
+                            this.x = Math.max(minX, Math.min(maxX, this.x));
+                            this.setBadge('🧹 Covering up...', 2.6);
+                        }
+                        break;
+                    }
+
+                    case 'poop_cover': {
+                        this.stateTimer -= dt;
+                        this.poopCoverProgress = Math.min(1, 1 - (this.stateTimer / 2.6));
+                        if (this.particleTimer >= 0.16) {
+                            this.particleTimer = 0;
+                            app.particles.push(new Particle({
+                                x: this.x - this.facing * 8 * config.scale,
+                                y: app.getFloorY() - 3 * config.scale,
+                                vx: -this.facing * (35 + Math.random() * 35),
+                                vy: -50 - Math.random() * 30,
+                                gravity: 260,
+                                life: 0.55,
+                                size: 3.2 * config.scale,
+                                color: '#b45309'
+                            }));
+                        }
+                        if (this.stateTimer <= 0) {
+                            this.jump(270);
+                            this.setBadge('✨ All clean!', 2.5);
+                            this.state = 'walk';
+                            this.stateTimer = 3.0;
+                        }
+                        break;
+                    }
+
+                    case 'sleep':
+                        this.stateTimer -= dt;
+                        if (this.particleTimer >= 1.1) {
+                            this.particleTimer = 0;
+                            app.particles.push(new Particle({
+                                x: this.x + this.facing * 12 * config.scale,
+                                y: app.getFloorY() - 28 * config.scale,
+                                vx: (Math.random() - 0.3) * 14,
+                                vy: -28,
+                                life: 1.8,
+                                size: 13 * config.scale,
+                                color: '#d8b4fe',
+                                text: 'Zzz',
+                                type: 'text'
+                            }));
+                        }
+                        if (this.stateTimer <= 0) this.wakeUp();
+                        break;
+
+                    case 'fish': {
+                        this.fishTimer -= dt;
+                        const floorY = app.getFloorY();
+                        const bobberX = this.x + this.facing * 58 * config.scale;
+                        if (this.particleTimer >= 0.72) {
+                            this.particleTimer = 0;
+                            app.particles.push(new Particle({
+                                x: bobberX, y: floorY - 2, life: 1.1,
+                                size: 15 * config.scale, color: 'rgba(192, 132, 252, 0.8)', type: 'ring'
+                            }));
+                        }
+                        if (this.fishTimer <= 0) {
+                            const catchItem = app.rollFishLoot();
+                            app.particles.push(new Particle({
+                                x: bobberX, y: floorY - 22 * config.scale,
+                                vx: -this.facing * 20, vy: -140, gravity: 180,
+                                life: 2.2, size: 15 * config.scale, color: catchItem.rarity,
+                                text: `${catchItem.emoji} ${catchItem.name}!`, type: 'text'
+                            }));
+                            this.jump(240);
+                            this.setBadge(`${catchItem.emoji} ${catchItem.name}`, 4);
+                            const catchMsg = `🎣 ${this.username} caught ${catchItem.emoji} ${catchItem.name}!`;
+                            app.logActivity(catchMsg);
+                            app.sendToKickChat(catchMsg);
+                            this.state = 'idle';
+                            this.stateTimer = 2.0;
+                        }
+                        break;
+                    }
+
+                    case 'dance':
+                        this.stateTimer -= dt;
+                        if (this.particleTimer >= 0.5) {
+                            this.particleTimer = 0;
+                            const notes = ['♪', '♫', '✨', '💜'];
+                            app.particles.push(new Particle({
+                                x: this.x + (Math.random() - 0.5) * 34 * config.scale,
+                                y: app.getFloorY() - 68 * config.scale,
+                                vx: (Math.random() - 0.5) * 28, vy: -42, life: 1.3,
+                                size: 15 * config.scale, color: '#e879f9',
+                                text: notes[Math.floor(Math.random() * notes.length)], type: 'text'
+                            }));
+                        }
+                        if (this.stateTimer <= 0) { this.state = 'walk'; this.stateTimer = 3; }
+                        break;
+
+                    case 'fight_approach': {
+                        const opp = this.targetAvatar;
+                        if (!opp || !app.avatars.has(opp.key)) { this.state = 'idle'; break; }
+                        const dx = opp.x - this.x;
+                        this.facing = dx >= 0 ? 1 : -1;
+                        if (Math.abs(dx) > 36 * config.scale) {
+                            this.x += this.facing * (moveSpeed * 2.1) * dt;
+                        } else {
+                            this.state = 'fighting';
+                            this.stateTimer = 2.4;
+                            opp.state = 'fighting';
+                            opp.stateTimer = 2.4;
+                        }
+                        this.stateTimer -= dt;
+                        if (this.stateTimer <= 0) this.state = 'idle';
+                        break;
+                    }
+
+                    case 'fighting': {
+                        const opp = this.targetAvatar;
+                        this.stateTimer -= dt;
+                        const floorY = app.getFloorY();
+                        if (this.particleTimer >= 0.15) {
+                            this.particleTimer = 0;
+                            const midX = opp ? (this.x + opp.x) / 2 : this.x;
+                            app.particles.push(new Particle({
+                                x: midX + (Math.random() - 0.5) * 38 * config.scale,
+                                y: floorY - (14 + Math.random() * 28) * config.scale,
+                                vx: (Math.random() - 0.5) * 50, vy: -20 - Math.random() * 30,
+                                life: 0.55, size: (11 + Math.random() * 10) * config.scale,
+                                color: Math.random() < 0.5 ? 'rgba(233, 213, 255, 0.85)' : 'rgba(168, 85, 247, 0.75)'
+                            }));
+                            if (Math.random() < 0.38) {
+                                const hits = ['HEX!', 'SCRATCH!', 'POW!', 'HISS!', '💥'];
+                                app.particles.push(new Particle({
+                                    x: midX + (Math.random() - 0.5) * 44 * config.scale,
+                                    y: floorY - 58 * config.scale,
+                                    vx: (Math.random() - 0.5) * 40, vy: -65,
+                                    life: 0.85, size: 16 * config.scale, color: '#f472b6',
+                                    text: hits[Math.floor(Math.random() * hits.length)], type: 'text'
+                                }));
+                            }
+                        }
+                        if (this.stateTimer <= 0) {
+                            if (opp && opp.state === 'fighting') {
+                                const winner = Math.random() < 0.5 ? this : opp;
+                                const loser = winner === this ? opp : this;
+                                winner.state = 'idle'; winner.stateTimer = 2.5;
+                                winner.jump(340); winner.setBadge('🏆 Winner!', 4.5);
+                                loser.state = 'dazed'; loser.stateTimer = 4.0;
+                                loser.vy = 220; loser.y = 2;
+                                loser.facing = winner.x > loser.x ? -1 : 1;
+                                loser.setBadge('💫 Dazed', 4.0);
+                                const fightMsg = `⚔️ ${winner.username} out-hexed ${loser.username}!`;
+                                app.logActivity(fightMsg);
+                                app.sendToKickChat(fightMsg, true);
+                            } else if (this.state === 'fighting') {
+                                this.state = 'idle';
+                            }
+                        }
+                        break;
+                    }
+
+                    case 'dazed':
+                        this.stateTimer -= dt;
+                        if (this.particleTimer >= 0.6) {
+                            this.particleTimer = 0;
+                            app.particles.push(new Particle({
+                                x: this.x + Math.cos(this.animTime * 6) * 14 * config.scale,
+                                y: app.getFloorY() - 58 * config.scale,
+                                vy: -15, life: 0.7, size: 13 * config.scale,
+                                color: '#e879f9', text: '💫', type: 'text'
+                            }));
+                        }
+                        if (this.stateTimer <= 0) { this.state = 'idle'; this.stateTimer = 1.5; }
+                        break;
+
+                    case 'hug_approach': {
+                        const target = this.targetAvatar;
+                        if (!target || !app.avatars.has(target.key)) { this.state = 'idle'; break; }
+                        const dx = target.x - this.x;
+                        this.facing = dx >= 0 ? 1 : -1;
+                        if (Math.abs(dx) > 34 * config.scale) {
+                            this.x += this.facing * (moveSpeed * 1.6) * dt;
+                        } else {
+                            const floorY = app.getFloorY();
+                            for (let i = 0; i < 6; i++) {
+                                app.particles.push(new Particle({
+                                    x: (this.x + target.x) / 2 + (Math.random() - 0.5) * 24,
+                                    y: floorY - 46 * config.scale,
+                                    vx: (Math.random() - 0.5) * 65, vy: -55 - Math.random() * 55,
+                                    life: 1.4, size: 16 * config.scale, color: '#c084fc',
+                                    text: '💜', type: 'text'
+                                }));
+                            }
+                            this.jump(220); target.jump(220);
+                            const hugMsg = `💜 ${this.username} hugged ${target.username}!`;
+                            app.logActivity(hugMsg);
+                            app.sendToKickChat(hugMsg);
+                            this.state = 'idle'; this.stateTimer = 2.0; this.targetAvatar = null;
+                        }
+                        this.stateTimer -= dt;
+                        if (this.stateTimer <= 0) this.state = 'idle';
+                        break;
+                    }
+
+                    case 'wave':
+                        this.stateTimer -= dt;
+                        if (this.particleTimer >= 0.7) {
+                            this.particleTimer = 0;
+                            app.particles.push(new Particle({
+                                x: this.x + this.facing * 20 * config.scale,
+                                y: app.getFloorY() - 72 * config.scale,
+                                vy: -32, life: 1.0, size: 16 * config.scale,
+                                color: '#facc15', text: '👋', type: 'text'
+                            }));
+                        }
+                        if (this.stateTimer <= 0) { this.state = 'idle'; this.stateTimer = 1.5; }
+                        break;
+
+                    case 'sit':
+                        this.stateTimer -= dt;
+                        if (this.stateTimer <= 0) { this.state = 'idle'; this.stateTimer = 1.5; }
+                        break;
+
+                    case 'spin':
+                        this.stateTimer -= dt;
+                        if (this.stateTimer <= 0) { this.state = 'idle'; this.stateTimer = 1.2; }
+                        break;
+
+                    case 'sling': {
+                        this.stateTimer -= dt;
+                        this.x += this.facing * (moveSpeed * 5.2) * dt;
+                        if (this.x <= minX) { this.x = minX; this.facing = 1; }
+                        else if (this.x >= maxX) { this.x = maxX; this.facing = -1; }
+                        if (this.stateTimer <= 0 && this.y <= 2) {
+                            this.state = 'idle';
+                            this.stateTimer = 1.4;
+                        }
+                        break;
+                    }
+
+                    case 'bonk_approach': {
+                        const target = this.targetAvatar;
+                        if (!target || !app.avatars.has(target.key)) { this.state = 'idle'; break; }
+                        const dx = target.x - this.x;
+                        this.facing = dx >= 0 ? 1 : -1;
+                        if (Math.abs(dx) > 40 * config.scale) {
+                            this.x += this.facing * (moveSpeed * 2.2) * dt;
+                        } else {
+                            target.state = 'dazed';
+                            target.stateTimer = 3.2;
+                            target.vy = 260;
+                            target.y = 4;
+                            target.setBadge('🔨 BONKED!', 3.2);
+                            app.particles.push(new Particle({
+                                x: target.x, y: app.getFloorY() - 78 * config.scale,
+                                vy: -50, life: 1.1, size: 19 * config.scale,
+                                color: '#fbbf24', text: '🔨 BONK!', type: 'text'
+                            }));
+                            app.spawnBurst(target.x, app.getFloorY() - 60 * config.scale, '#fbbf24', 12);
+                            this.jump(180);
+                            this.state = 'idle'; this.stateTimer = 1.8; this.targetAvatar = null;
+                        }
+                        this.stateTimer -= dt;
+                        if (this.stateTimer <= 0) this.state = 'idle';
+                        break;
+                    }
+
+                    case 'poke_approach': {
+                        const target = this.targetAvatar;
+                        if (!target || !app.avatars.has(target.key)) { this.state = 'idle'; break; }
+                        const dx = target.x - this.x;
+                        this.facing = dx >= 0 ? 1 : -1;
+                        if (Math.abs(dx) > 36 * config.scale) {
+                            this.x += this.facing * (moveSpeed * 1.9) * dt;
+                        } else {
+                            target.jump(290);
+                            target.setBadge('👉 Hey!', 2.2);
+                            app.particles.push(new Particle({
+                                x: target.x, y: app.getFloorY() - 70 * config.scale,
+                                vy: -45, life: 1.0, size: 16 * config.scale,
+                                color: '#38bdf8', text: '👉 BOOP!', type: 'text'
+                            }));
+                            this.state = 'idle'; this.stateTimer = 1.5; this.targetAvatar = null;
+                        }
+                        this.stateTimer -= dt;
+                        if (this.stateTimer <= 0) this.state = 'idle';
+                        break;
+                    }
+
+                    case 'highfive_approach': {
+                        const target = this.targetAvatar;
+                        if (!target || !app.avatars.has(target.key)) { this.state = 'idle'; break; }
+                        const dx = target.x - this.x;
+                        this.facing = dx >= 0 ? 1 : -1;
+                        if (Math.abs(dx) > 38 * config.scale) {
+                            this.x += this.facing * (moveSpeed * 1.9) * dt;
+                        } else {
+                            this.jump(280);
+                            target.jump(280);
+                            app.particles.push(new Particle({
+                                x: (this.x + target.x) / 2, y: app.getFloorY() - 74 * config.scale,
+                                vy: -48, life: 1.2, size: 19 * config.scale,
+                                color: '#34d399', text: '✋ SLAP!', type: 'text'
+                            }));
+                            app.spawnBurst((this.x + target.x) / 2, app.getFloorY() - 62 * config.scale, '#34d399', 12);
+                            this.state = 'idle'; this.stateTimer = 1.6; this.targetAvatar = null;
+                        }
+                        this.stateTimer -= dt;
+                        if (this.stateTimer <= 0) this.state = 'idle';
+                        break;
+                    }
+
+                    case 'climb_approach': {
+                        const target = this.targetAvatar;
+                        if (!target || !app.avatars.has(target.key)) { this.state = 'idle'; break; }
+                        const dx = target.x - this.x;
+                        this.facing = dx >= 0 ? 1 : -1;
+                        if (Math.abs(dx) > 34 * config.scale) {
+                            this.x += this.facing * (moveSpeed * 2.0) * dt;
+                        } else {
+                            this.state = 'riding';
+                            this.stateTimer = 7.0;
+                            this.setBadge('🧗 On top!', 3.0);
+                        }
+                        this.stateTimer -= dt;
+                        if (this.stateTimer <= 0) this.state = 'idle';
+                        break;
+                    }
+
+                    case 'riding': {
+                        const target = this.targetAvatar;
+                        if (!target || !app.avatars.has(target.key)) { this.state = 'idle'; this.y = 0; break; }
+                        this.x = target.x;
+                        this.y = target.y + 78 * config.scale;
+                        this.facing = target.facing;
+                        this.stateTimer -= dt;
+                        if (this.stateTimer <= 0) {
+                            this.vy = 220;
+                            this.targetAvatar = null;
+                            this.state = 'idle';
+                            this.stateTimer = 1.2;
+                        }
+                        break;
+                    }
+                }
+                this.x = Math.max(minX, Math.min(maxX, this.x));
+            }
+
+            drawPoopPile(ctx, px, floorY, s, coverProgress = 0) {
+                ctx.save();
+                ctx.translate(px, floorY);
+
+                const visibleScale = Math.max(0.1, 1 - coverProgress * 0.85);
+                if (coverProgress < 0.92) {
+                    ctx.save();
+                    ctx.scale(visibleScale, visibleScale);
+                    ctx.fillStyle = '#78350f';
+                    ctx.strokeStyle = '#1c1917';
+                    ctx.lineWidth = 1.4 * s;
+
+                    ctx.beginPath(); ctx.ellipse(0, -3 * s, 8 * s, 3.2 * s, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                    ctx.beginPath(); ctx.ellipse(0, -6.5 * s, 5.8 * s, 2.7 * s, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                    ctx.beginPath();
+                    ctx.moveTo(-3 * s, -8.5 * s);
+                    ctx.quadraticCurveTo(0, -13.5 * s, 3 * s, -8.5 * s);
+                    ctx.closePath();
+                    ctx.fill(); ctx.stroke();
+                    ctx.restore();
+                }
+
+                if (coverProgress > 0.05) {
+                    ctx.fillStyle = '#a16207';
+                    ctx.strokeStyle = '#451a03';
+                    ctx.lineWidth = 1.3 * s;
+                    ctx.beginPath();
+                    ctx.ellipse(0, -1.5 * s, 10.5 * s * coverProgress, 4.8 * s * coverProgress, 0, Math.PI, 0);
+                    ctx.closePath();
+                    ctx.fill(); ctx.stroke();
+                }
+                ctx.restore();
+            }
+
+            draw(ctx) {
+                const s = config.scale;
+                const floorY = app.getFloorY();
+                const drawX = this.x;
+                const drawY = floorY - this.y;
+
+                if (this.state === 'poop_squat') {
+                    const squatProgress = Math.max(0, Math.min(1, 1 - (this.stateTimer / 2.2)));
+                    if (squatProgress > 0.35) {
+                        this.drawPoopPile(ctx, this.poopX, floorY, s * Math.min(1, (squatProgress - 0.35) * 2), 0);
+                    }
+                } else if (this.state === 'poop_cover') {
+                    this.drawPoopPile(ctx, this.poopX, floorY, s, this.poopCoverProgress);
+                }
+
+                ctx.save();
+                if (config.showShadows) {
+                    const shadowScale = Math.max(0.45, 1 - this.y / 180);
+                    ctx.fillStyle = 'rgba(10, 5, 20, 0.48)';
+                    ctx.beginPath();
+                    ctx.ellipse(drawX, floorY + 2 * s, 21 * s * shadowScale, 5.5 * s * shadowScale, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                const isFighting = this.state === 'fighting';
+                const isStraining = this.state === 'poop_squat';
+                const shakeX = isFighting ? (Math.random() - 0.5) * 14 * s : (isStraining ? (Math.random() - 0.5) * 3 * s : 0);
+                const shakeY = isFighting ? (Math.random() - 0.5) * 10 * s : 0;
+                ctx.translate(drawX + shakeX, drawY + shakeY);
+
+                if (this.state === 'fish') this.drawFishingGear(ctx, s);
+
+                ctx.save();
+                if (this.state === 'sleep' || this.state === 'dazed') {
+                    ctx.translate(0, -11 * s);
+                    ctx.rotate(this.facing * (Math.PI / 2.3));
+                } else if (this.state === 'scoot') {
+                    ctx.translate(0, 3 * s - Math.abs(Math.sin(this.animTime * 14)) * 2 * s);
+                    ctx.rotate(-this.facing * (0.28 + Math.sin(this.animTime * 14) * 0.08));
+                } else if (this.state === 'poop_squat') {
+                    ctx.translate(0, 5 * s);
+                    ctx.rotate(-this.facing * 0.18);
+                } else if (this.state === 'poop_dig' || this.state === 'poop_cover') {
+                    ctx.translate(0, -Math.abs(Math.sin(this.animTime * 16)) * 2.5 * s);
+                    ctx.rotate(this.facing * 0.16);
+                } else if (this.state === 'dance') {
+                    ctx.translate(0, -Math.abs(Math.sin(this.animTime * 9)) * 7 * s);
+                    ctx.rotate(Math.sin(this.animTime * 4.5) * 0.22);
+                } else if (this.state === 'sit') {
+                    ctx.translate(0, 12 * s);
+                    ctx.scale(1.06, 0.86);
+                } else if (this.state === 'spin' || this.state === 'sling') {
+                    ctx.translate(0, -40 * s);
+                    ctx.rotate(this.animTime * 14 * this.facing);
+                    ctx.translate(0, 40 * s);
+                } else if (this.state === 'wave') {
+                    ctx.translate(0, -Math.abs(Math.sin(this.animTime * 7)) * 4 * s);
+                    ctx.rotate(Math.sin(this.animTime * 12) * 0.14);
+                } else if (this.state === 'walk' || this.state === 'fight_approach' || this.state === 'hug_approach' || this.state === 'boss_charge') {
+                    const speedFactor = (this.state.includes('approach') || this.state === 'boss_charge') ? 16 : 10;
+                    ctx.translate(0, -Math.abs(Math.sin(this.animTime * speedFactor)) * 3.8 * s);
+                }
+
+                ctx.scale(this.facing, 1);
+
+                /* ── RENDER EXACT UPLOADED IMAGE FILE (100% UNMODIFIED) ── */
+                const img = AVATAR_IMAGES[this.avatarType];
+                const targetH = 86 * s;
+                if (img && img.complete && img.naturalHeight > 0) {
+                    const aspect = img.naturalWidth / img.naturalHeight;
+                    const drawW = targetH * aspect;
+                    const hoverOffset = this.avatarType === 'bat'
+                        ? (-18 * s + Math.sin(this.animTime * 5.2) * 5 * s)
+                        : 0;
+                    ctx.drawImage(img, -drawW / 2, -targetH + hoverOffset, drawW, targetH);
+                } else {
+                    ctx.fillStyle = '#3f3b3a';
+                    ctx.fillRect(-24 * s, -targetH, 48 * s, targetH);
+                }
+
+                ctx.restore();
+
+                const headTopY = (this.state === 'sleep' || this.state === 'dazed') ? -34 * s : -92 * s;
+                this.drawNametag(ctx, s, headTopY);
+                if (this.speechBubble && config.showBubbles) {
+                    this.drawSpeechBubble(ctx, s, headTopY - 22 * s);
+                }
+                ctx.restore();
+            }
+
+            drawFishingGear(ctx, s) {
+                ctx.save();
+                const dir = this.facing;
+                const pondX = dir * 58 * s;
+                ctx.fillStyle = 'rgba(124, 58, 237, 0.45)';
+                ctx.strokeStyle = 'rgba(216, 180, 254, 0.85)';
+                ctx.lineWidth = 1.5 * s;
+                ctx.beginPath(); ctx.ellipse(pondX, 0, 22 * s, 6 * s, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+                const rodTipX = dir * 50 * s;
+                const rodTipY = -50 * s + Math.sin(this.animTime * 4) * 2 * s;
+                ctx.strokeStyle = '#4c1d95'; ctx.lineWidth = 2.8 * s;
+                ctx.beginPath(); ctx.moveTo(dir * 6 * s, -20 * s); ctx.lineTo(rodTipX, rodTipY); ctx.stroke();
+
+                const bobberY = -2 * s + Math.sin(this.animTime * 5) * 2 * s;
+                ctx.strokeStyle = 'rgba(243, 232, 255, 0.85)'; ctx.lineWidth = 1.2 * s;
+                ctx.beginPath(); ctx.moveTo(rodTipX, rodTipY); ctx.lineTo(pondX, bobberY); ctx.stroke();
+                ctx.fillStyle = '#e879f9';
+                ctx.beginPath(); ctx.arc(pondX, bobberY, 3.5 * s, 0, Math.PI * 2); ctx.fill();
+                ctx.restore();
+            }
+
+            drawNametag(ctx, s, topY) {
+                ctx.save();
+                const fontSize = Math.max(11, Math.round(12.5 * s));
+                ctx.font = `700 ${fontSize}px system-ui, sans-serif`;
+                ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+                ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(12, 7, 22, 0.94)';
+                ctx.strokeText(this.username, 0, topY);
+                ctx.fillStyle = '#f5f3ff';
+                ctx.fillText(this.username, 0, topY);
+
+                if (this.statusBadge) {
+                    const badgeFont = Math.max(10, Math.round(10.5 * s));
+                    ctx.font = `600 ${badgeFont}px system-ui, sans-serif`;
+                    ctx.strokeText(this.statusBadge, 0, topY - fontSize - 3);
+                    ctx.fillStyle = '#e879f9';
+                    ctx.fillText(this.statusBadge, 0, topY - fontSize - 3);
+                }
+                ctx.restore();
+            }
+
+            drawSpeechBubble(ctx, s, bottomY) {
+                ctx.save();
+                const fontSize = Math.max(11, Math.round(12 * s));
+                ctx.font = `600 ${fontSize}px system-ui, sans-serif`;
+                const metrics = ctx.measureText(this.speechBubble);
+                const padX = 10 * s, padY = 6 * s;
+                const boxW = metrics.width + padX * 2;
+                const boxH = fontSize + padY * 2;
+                const boxY = bottomY - boxH - (this.statusBadge ? 14 * s : 0);
+
+                ctx.fillStyle = 'rgba(19, 11, 33, 0.94)';
+                ctx.strokeStyle = this.accentColor;
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.roundRect(-boxW / 2, boxY, boxW, boxH, 10 * s);
+                ctx.fill(); ctx.stroke();
+
+                ctx.fillStyle = '#f3e8ff';
+                ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                ctx.fillText(this.speechBubble, 0, boxY + boxH / 2);
+                ctx.restore();
+            }
+        }
+
+        const app = {
+            avatars: new Map(),
+            boss: null,
+            particles: [],
+            screenShakeTimer: 0,
+            ufo: null,
+            bomb: null,
+            spotlight: null,
+            race: null,
+            lastTime: performance.now(),
+            demoTimer: 0,
+            twitchSocket: null,
+            kickSocket: null,
+            kickReconnectTimer: null,
+            kickManualStop: false,
+
+            init() {
+                this.bindGlobalDelegation();
+                this.parseUrlParams();
+                this.resizeCanvas();
+                window.addEventListener('resize', () => this.resizeCanvas());
+
+                if (config.demoMode) {
+                    for (const item of DEMO_CREW) {
+                        this.getOrCreateAvatar(item.name, { type: item.type, accent: item.accent });
+                    }
+                }
+                const bridgeUrl = document.getElementById('kickBridgeUrlInput').value.trim();
+                this.connectKickBridge(bridgeUrl);
+                requestAnimationFrame((t) => this.loop(t));
+            },
+
+            parseUrlParams() {
+                const params = new URLSearchParams(window.location.search);
+                if (params.has('bg')) {
+                    const bg = params.get('bg').toLowerCase();
+                    if (['transparent', 'greenscreen', 'preview'].includes(bg)) this.setBackgroundMode(bg);
+                }
+                if (params.get('demo') === '0') {
+                    config.demoMode = false;
+                    const t = document.getElementById('demoModeToggle');
+                    if (t) t.checked = false;
+                }
+                if (params.get('ui') === '0') this.setUIVisible(false);
+                if (params.has('scale')) {
+                    const sc = Math.max(0.5, Math.min(2.5, parseFloat(params.get('scale')) || 1));
+                    config.scale = sc;
+                    document.getElementById('scaleSlider').value = sc;
+                    document.getElementById('scaleVal').textContent = `${sc.toFixed(1)}x`;
+                }
+                if (params.has('twitch')) {
+                    const ch = params.get('twitch');
+                    document.getElementById('twitchChannelInput').value = ch;
+                    this.connectTwitch(ch);
+                }
+                if (params.has('bridge')) {
+                    document.getElementById('kickBridgeUrlInput').value = params.get('bridge');
+                }
+            },
+
+            resizeCanvas() {
+                canvas.width = window.innerWidth;
+                canvas.height = window.innerHeight;
+            },
+
+            getFloorY() {
+                return canvas.height - config.floorOffset;
+            },
+
+            getOrCreateAvatar(username, opts = {}) {
+                const cleanName = username.trim().replace(/^@/, '');
+                if (!cleanName) return null;
+                const key = cleanName.toLowerCase();
+                if (!this.avatars.has(key)) {
+                    const avatar = new Avatar(cleanName, opts);
+                    this.avatars.set(key, avatar);
+                    this.spawnBurst(avatar.x, this.getFloorY() - 20, avatar.accentColor, 14);
+                    this.logActivity(`✨ ${cleanName} joined as ${avatar.avatarType}!`);
+                    this.updateCountBadge();
+                }
+                const av = this.avatars.get(key);
+                av.touch();
+                return av;
+            },
+
+            updateCountBadge() {
+                const badge = document.getElementById('chatterCountBadge');
+                if (badge) badge.textContent = `${this.avatars.size} Active`;
+            },
+
+            logActivity(msg) {
+                const feed = document.getElementById('activityFeed');
+                if (!feed) return;
+                const line = document.createElement('div');
+                line.textContent = msg;
+                feed.appendChild(line);
+                while (feed.children.length > 35) feed.removeChild(feed.firstChild);
+                feed.scrollTop = feed.scrollHeight;
+            },
+
+            /* =================================================================
+               SEND FIGHT / FISHING / BOSS OUTCOMES BACK TO KICK CHAT VIA BRIDGE
+               ================================================================= */
+            sendToKickChat(message, priority = false) {
+                if (!config.postOutcomesToChat) return;
+                if (this.kickSocket && this.kickSocket.readyState === WebSocket.OPEN) {
+                    this.kickSocket.send(JSON.stringify({
+                        type: 'send_chat',
+                        message: message,
+                        priority: priority
+                    }));
+                }
+            },
+
+            spawnBurst(x, y, color, count = 10) {
+                for (let i = 0; i < count; i++) {
+                    const angle = (Math.PI * 2 * i) / count + Math.random() * 0.4;
+                    const speed = 45 + Math.random() * 90;
+                    this.particles.push(new Particle({
+                        x, y,
+                        vx: Math.cos(angle) * speed,
+                        vy: Math.sin(angle) * speed - 40,
+                        gravity: 220,
+                        life: 0.65 + Math.random() * 0.35,
+                        size: 3.5 + Math.random() * 3,
+                        color
+                    }));
+                }
+            },
+
+            rollFishLoot() {
+                const totalWeight = FISH_LOOT.reduce((sum, item) => sum + item.weight, 0);
+                let r = Math.random() * totalWeight;
+                for (const item of FISH_LOOT) {
+                    if (r < item.weight) return item;
+                    r -= item.weight;
+                }
+                return FISH_LOOT[0];
+            },
+
+            findTargetAvatar(requester, targetArg) {
+                const others = Array.from(this.avatars.values()).filter(a => a !== requester);
+                if (others.length === 0) return null;
+                if (targetArg) {
+                    const clean = targetArg.replace(/^@/, '').toLowerCase();
+                    const exact = others.find(a => a.key === clean || a.key.startsWith(clean));
+                    if (exact) return exact;
+                }
+                return others[Math.floor(Math.random() * others.length)];
+            },
+
+            isStreamerOrBroadcaster(username) {
+                return (username || '').trim().toLowerCase() === 'voodoogirl';
+            },
+
+            triggerEarthquake(duration = 3.5) {
+                this.screenShakeTimer = duration;
+                const floorY = this.getFloorY();
+                this.particles.push(new Particle({
+                    x: canvas.width / 2, y: floorY - 180 * config.scale,
+                    vy: -25, life: 2.4, size: 22 * config.scale,
+                    color: '#f59e0b', text: '🌋 EARTHQUAKE!!', type: 'text'
+                }));
+                for (const av of this.avatars.values()) {
+                    av.jump(280 + Math.random() * 180);
+                    av.setBadge('🫨 WHOA!', 3.2);
+                }
+                this.logActivity('🌋 EARTHQUAKE triggered!');
+            },
+
+            triggerUfo() {
+                this.ufo = {
+                    x: canvas.width * 0.5,
+                    y: 95 * config.scale,
+                    targetX: canvas.width * 0.5,
+                    phase: 'sweep',
+                    timer: 5.5,
+                    abducted: []
+                };
+                for (const av of this.avatars.values()) {
+                    av.setBadge('👽 !?', 4);
+                }
+                this.logActivity('🛸 UFO abduction beam activated!');
+            },
+
+            triggerBomb() {
+                const bx = 120 + Math.random() * Math.max(100, canvas.width - 240);
+                this.bomb = {
+                    x: bx,
+                    y: 260,
+                    vy: 0,
+                    fuse: 3.5,
+                    landed: false
+                };
+                this.logActivity('💣 A ticking bomb just dropped onto the stage!');
+            },
+
+            triggerSpotlight() {
+                const list = Array.from(this.avatars.values());
+                if (list.length === 0) return;
+                const chosen = list[Math.floor(Math.random() * list.length)];
+                this.spotlight = {
+                    targetKey: chosen.key,
+                    timer: 8.0
+                };
+                chosen.jump(300);
+                chosen.setBadge('🌟 SPOTLIGHT!', 8.0);
+                this.particles.push(new Particle({
+                    x: chosen.x, y: this.getFloorY() - 120 * config.scale,
+                    vy: -28, life: 2.2, size: 19 * config.scale,
+                    color: '#facc15', text: `🌟 ${chosen.username}!`, type: 'text'
+                }));
+                this.logActivity(`🔦 Spotlight on ${chosen.username}!`);
+            },
+
+            triggerRace() {
+                const list = Array.from(this.avatars.values());
+                if (list.length < 2) {
+                    this.logActivity('🏁 Need at least 2 avatars to start a race!');
+                    return;
+                }
+                const startX = 75 * config.scale;
+                const finishX = Math.max(startX + 200, canvas.width - 90 * config.scale);
+                this.race = {
+                    finishX,
+                    active: true,
+                    winner: null,
+                    timer: 14.0,
+                    speeds: new Map()
+                };
+                for (const av of list) {
+                    av.x = startX;
+                    av.y = 0;
+                    av.facing = 1;
+                    av.state = 'idle';
+                    av.setBadge('🏁 RACING!', 4);
+                    this.race.speeds.set(av.key, 95 + Math.random() * 145);
+                }
+                this.particles.push(new Particle({
+                    x: canvas.width / 2, y: this.getFloorY() - 170 * config.scale,
+                    vy: -20, life: 2.0, size: 22 * config.scale,
+                    color: '#34d399', text: '🏁 RACE START! GO!', type: 'text'
+                }));
+                this.logActivity('🏁 Race started across the stage!');
+            },
+
+            handleChatMessage(username, rawMessage) {
+                const msg = (rawMessage || '').trim();
+                if (!msg) return;
+                const avatar = this.getOrCreateAvatar(username);
+                if (!avatar) return;
+
+                if (msg.startsWith('!')) {
+                    const parts = msg.split(/\s+/);
+                    const cmd = parts[0].toLowerCase();
+                    const arg1 = parts[1] ? parts[1].toLowerCase() : '';
+
+                    switch (cmd) {
+                        case '!avatar': case '!char': case '!character': case '!morph': {
+                            const mapped = AVATAR_ALIASES[arg1];
+                            if (mapped) {
+                                avatar.avatarType = mapped;
+                                this.spawnBurst(avatar.x, this.getFloorY() - 32, '#e879f9', 16);
+                                avatar.jump(260);
+                                avatar.setBadge(`🎭 ${mapped}`, 3.5);
+                                this.logActivity(`🎭 ${avatar.username} switched to ${mapped}!`);
+                            } else {
+                                avatar.say('Use: !avatar cat, bat, doll, reaper, frank, plug');
+                            }
+                            break;
+                        }
+                        case '!battle': case '!boss': case '!attack': {
+                            if (!this.boss || this.boss.state === 'defeated') {
+                                this.boss = new RatKingBoss();
+                                const spawnMsg = `🐀 BOSS EVENT: ${avatar.username} summoned the 3x SEWER RAT KING! Type !battle to attack!`;
+                                this.logActivity(spawnMsg);
+                                this.sendToKickChat(spawnMsg, true);
+                                this.particles.push(new Particle({
+                                    x: this.boss.x,
+                                    y: this.getFloorY() - 220 * config.scale,
+                                    vy: -25,
+                                    life: 2.6,
+                                    size: 19 * config.scale,
+                                    color: '#facc15',
+                                    text: '🐀 BOSS BATTLE! TYPE !battle TO ATTACK!',
+                                    type: 'text'
+                                }));
+                            }
+                            avatar.startBossAttack();
+                            break;
+                        }
+                        case '!join': case '!hi': avatar.jump(310); avatar.say('Hey chat! 🐾'); break;
+                        case '!jump': case '!hop': avatar.jump(380); break;
+                        case '!run': case '!sprint':
+                            avatar.wakeUp(); avatar.state = 'walk'; avatar.speedMult = 2.2;
+                            avatar.stateTimer = 6; avatar.setBadge('⚡ Prowling', 6); break;
+                        case '!walk': case '!stroll':
+                            avatar.wakeUp(); avatar.state = 'walk'; avatar.speedMult = 1.0; avatar.stateTimer = 5; break;
+                        case '!scoot': case '!scratch': case '!itch':
+                            avatar.startScoot(); this.logActivity(`🐾 ${avatar.username} is scooting across the floor!`); break;
+                        case '!poop': case '!litter': case '!dig':
+                            avatar.startPoop(); this.logActivity(`💩 ${avatar.username} is digging a litter spot...`); break;
+                        case '!sleep': case '!nap':
+                            avatar.startSleep(); this.logActivity(`💤 ${avatar.username} curled up for a nap.`); break;
+                        case '!wake': case '!wakeup': avatar.wakeUp(); break;
+                        case '!fish': case '!cast':
+                            avatar.startFish(); this.logActivity(`🎣 ${avatar.username} cast a spectral line...`); break;
+                        case '!dance': case '!vibe': case '!party':
+                            avatar.startDance(); this.logActivity(`🎵 ${avatar.username} is doing the voodoo shuffle!`); break;
+                        case '!fight': case '!duel': case '!slap': {
+                            const opp = this.findTargetAvatar(avatar, arg1);
+                            if (opp) { avatar.startFightWith(opp); this.logActivity(`⚔️ ${avatar.username} challenged ${opp.username}!`); }
+                            else { avatar.jump(260); avatar.say('No one else to duel!'); }
+                            break;
+                        }
+                        case '!hug': case '!love': {
+                            const target = this.findTargetAvatar(avatar, arg1);
+                            if (target) avatar.startHugWith(target);
+                            else avatar.say('Sending hugs to chat! 💜');
+                            break;
+                        }
+                        case '!color':
+                            if (COLOR_MAP[arg1]) {
+                                avatar.accentColor = COLOR_MAP[arg1];
+                                this.spawnBurst(avatar.x, this.getFloorY() - 25, avatar.accentColor, 12);
+                                avatar.setBadge(`🎨 ${arg1}`, 3);
+                            } else if (/^#[0-9a-f]{6}$/i.test(arg1)) {
+                                avatar.accentColor = arg1;
+                                this.spawnBurst(avatar.x, this.getFloorY() - 25, avatar.accentColor, 12);
+                            } else {
+                                avatar.say('Try: !color purple, crimson, cyan, gold, pink');
+                            }
+                            break;
+                        case '!wave': case '!yo':
+                            avatar.startWave(); break;
+                        case '!sit': case '!chill':
+                            avatar.startSit(); break;
+                        case '!spin': case '!flip':
+                            avatar.startSpin(); break;
+                        case '!fart': case '!toot':
+                            avatar.startFart(); this.logActivity(`💨 ${avatar.username} let one rip!`); break;
+                        case '!explode': case '!boom':
+                            avatar.startExplode(); this.logActivity(`💥 ${avatar.username} exploded!`); break;
+                        case '!sling': case '!yeet':
+                            avatar.startSling(); this.logActivity(`🚀 ${avatar.username} got slung across the screen!`); break;
+                        case '!bonk': {
+                            const target = this.findTargetAvatar(avatar, arg1);
+                            if (target) { avatar.startBonkWith(target); this.logActivity(`🔨 ${avatar.username} is going to bonk ${target.username}!`); }
+                            else avatar.say('No one else to bonk!');
+                            break;
+                        }
+                        case '!poke': case '!boop': {
+                            const target = this.findTargetAvatar(avatar, arg1);
+                            if (target) avatar.startPokeWith(target);
+                            else avatar.say('No one else to poke!');
+                            break;
+                        }
+                        case '!highfive': case '!hi5': {
+                            const target = this.findTargetAvatar(avatar, arg1);
+                            if (target) avatar.startHighfiveWith(target);
+                            else avatar.say('High-fiving the air! ✋');
+                            break;
+                        }
+                        case '!climb': case '!ride': {
+                            const target = this.findTargetAvatar(avatar, arg1);
+                            if (target) { avatar.startClimbWith(target); this.logActivity(`🧗 ${avatar.username} is climbing on ${target.username}!`); }
+                            else avatar.say('No one else to climb on!');
+                            break;
+                        }
+                        case '!mass': {
+                            if (!this.isStreamerOrBroadcaster(username)) {
+                                avatar.say('Only voodoogirl can use !mass!');
+                                break;
+                            }
+                            const action = arg1 || 'dance';
+                            for (const av of this.avatars.values()) {
+                                if (action === 'dance') av.startDance();
+                                else if (action === 'jump') av.jump(380);
+                                else if (action === 'explode') av.startExplode();
+                                else if (action === 'fart') av.startFart();
+                                else if (action === 'spin') av.startSpin();
+                                else if (action === 'sit') av.startSit();
+                                else if (action === 'wave') av.startWave();
+                                else if (action === 'sleep') av.startSleep();
+                                else if (action === 'sling') av.startSling();
+                                else av.startDance();
+                            }
+                            this.logActivity(`📣 MASS ${action.toUpperCase()} triggered by ${username}!`);
+                            break;
+                        }
+                        case '!earthquake': case '!quake': {
+                            if (!this.isStreamerOrBroadcaster(username)) {
+                                avatar.say('Only voodoogirl can trigger !earthquake!');
+                                break;
+                            }
+                            this.triggerEarthquake(3.5);
+                            break;
+                        }
+                        case '!ufo': case '!abduct': {
+                            if (!this.isStreamerOrBroadcaster(username)) {
+                                avatar.say('Only voodoogirl can call the !ufo!');
+                                break;
+                            }
+                            this.triggerUfo();
+                            break;
+                        }
+                        case '!bomb': {
+                            if (!this.isStreamerOrBroadcaster(username)) {
+                                avatar.say('Only voodoogirl can drop a !bomb!');
+                                break;
+                            }
+                            this.triggerBomb();
+                            break;
+                        }
+                        case '!spotlight': {
+                            if (!this.isStreamerOrBroadcaster(username)) {
+                                avatar.say('Only voodoogirl can use !spotlight!');
+                                break;
+                            }
+                            this.triggerSpotlight();
+                            break;
+                        }
+                        case '!race': {
+                            if (!this.isStreamerOrBroadcaster(username)) {
+                                avatar.say('Only voodoogirl can start a !race!');
+                                break;
+                            }
+                            this.triggerRace();
+                            break;
+                        }
+                        default: avatar.say(msg); break;
+                    }
+                } else {
+                    avatar.say(msg);
+                    if (avatar.state === 'sleep') avatar.wakeUp();
+                    else if (Math.random() < 0.35) avatar.jump(210);
+                }
+            },
+
+            spawnRandomChatter(silent = false) {
+                const available = DEMO_CREW.filter(c => !this.avatars.has(c.name.toLowerCase()));
+                if (available.length > 0) {
+                    const pick = available[Math.floor(Math.random() * available.length)];
+                    const av = this.getOrCreateAvatar(pick.name, { type: pick.type, accent: pick.accent });
+                    if (!silent && av) av.say(DEMO_CHATS[Math.floor(Math.random() * DEMO_CHATS.length)]);
+                } else {
+                    const name = `Voodoo_${Math.floor(10 + Math.random() * 89)}`;
+                    const av = this.getOrCreateAvatar(name);
+                    if (!silent && av) av.say(DEMO_CHATS[Math.floor(Math.random() * DEMO_CHATS.length)]);
+                }
+            },
+
+            triggerRandomCommand(cmd) {
+                if (this.avatars.size === 0) this.spawnRandomChatter(true);
+                const list = Array.from(this.avatars.values());
+                const actor = list[Math.floor(Math.random() * list.length)];
+                this.handleChatMessage(actor.username, cmd);
+            },
+
+            clearAllAvatars() {
+                this.avatars.clear();
+                this.boss = null;
+                this.ufo = null;
+                this.bomb = null;
+                this.spotlight = null;
+                this.race = null;
+                this.screenShakeTimer = 0;
+                this.particles = [];
+                this.updateCountBadge();
+                this.logActivity('🧹 Cleared all avatars & boss from stage.');
+            },
+
+            connectTwitch(channelRaw) {
+                const channel = channelRaw.trim().toLowerCase().replace(/^#/, '');
+                if (!channel) return;
+                if (this.twitchSocket) this.twitchSocket.close();
+
+                const statusEl = document.getElementById('twitchStatus');
+                statusEl.textContent = 'Connecting...';
+                statusEl.style.color = '#fbbf24';
+
+                const ws = new WebSocket('wss://irc-ws.chat.twitch.tv:443');
+                this.twitchSocket = ws;
+
+                ws.onopen = () => {
+                    ws.send('CAP REQ :twitch.tv/tags twitch.tv/commands');
+                    ws.send('PASS SCHMOOPIIE');
+                    ws.send(`NICK justinfan${Math.floor(10000 + Math.random() * 89999)}`);
+                    ws.send(`JOIN #${channel}`);
+                };
+                ws.onmessage = (event) => {
+                    for (const line of event.data.split('\r\n')) {
+                        if (!line) continue;
+                        if (line.startsWith('PING')) { ws.send('PONG :tmi.twitch.tv'); continue; }
+                        if (line.includes(' 001 ')) {
+                            statusEl.textContent = `Connected (#${channel})`;
+                            statusEl.style.color = '#34d399';
+                            this.logActivity(`🟣 Connected to Twitch chat: #${channel}`);
+                        }
+                        if (line.includes('PRIVMSG')) {
+                            const dnMatch = line.match(/display-name=([^;]+)/);
+                            const userMatch = line.match(/:([^!]+)!/);
+                            const displayName = (dnMatch && dnMatch[1]) || (userMatch && userMatch[1]);
+                            const msgMatch = line.match(/PRIVMSG #[^ ]+ :(.*)$/);
+                            if (displayName && msgMatch) this.handleChatMessage(displayName, msgMatch[1]);
+                        }
+                    }
+                };
+                ws.onerror = () => { statusEl.textContent = 'Connection Error'; statusEl.style.color = '#fb7185'; };
+            },
+
+            setKickStatus(text, tone = 'neutral', connected = false) {
+                const statusEl = document.getElementById('kickStatus');
+                const connectBtn = document.getElementById('kickConnectBtn');
+                const disconnectBtn = document.getElementById('kickDisconnectBtn');
+                if (statusEl) {
+                    statusEl.textContent = text;
+                    statusEl.style.color = tone === 'ok' ? '#34d399' : tone === 'warn' ? '#fbbf24' : tone === 'err' ? '#fb7185' : '#94a3b8';
+                }
+                if (connectBtn && disconnectBtn) {
+                    connectBtn.classList.toggle('hidden', connected);
+                    disconnectBtn.classList.toggle('hidden', !connected);
+                }
+            },
+
+            disconnectKick(manual = true) {
+                this.kickManualStop = manual;
+                if (this.kickReconnectTimer) { clearTimeout(this.kickReconnectTimer); this.kickReconnectTimer = null; }
+                if (this.kickSocket) {
+                    try { this.kickSocket.onclose = null; this.kickSocket.close(); } catch (_) {}
+                    this.kickSocket = null;
+                }
+                if (manual) this.setKickStatus('Disconnected', 'neutral', false);
+            },
+
+            connectKickBridge(bridgeUrlRaw) {
+                const url = (bridgeUrlRaw || '').trim() || 'ws://127.0.0.1:8787';
+                this.disconnectKick(false);
+                this.kickManualStop = false;
+                this.setKickStatus('Waiting for local bridge...', 'warn', false);
+
+                try {
+                    const ws = new WebSocket(url);
+                    this.kickSocket = ws;
+
+                    ws.onopen = () => {
+                        this.setKickStatus('Bridge Linked (Connecting Kick...)', 'warn', true);
+                    };
+
+                    ws.onmessage = (event) => {
+                        let pkt;
+                        try { pkt = JSON.parse(event.data); } catch (_) { return; }
+
+                        if (pkt.type === 'status') {
+                            this.setKickStatus(pkt.text || 'Connected (#voodoogirl)', pkt.tone || 'ok', true);
+                            if (pkt.log) this.logActivity(pkt.log);
+                            return;
+                        }
+
+                        if (pkt.type === 'chat' && pkt.username && pkt.content) {
+                            this.handleChatMessage(pkt.username, pkt.content);
+                        }
+                    };
+
+                    ws.onerror = () => {
+                        this.setKickStatus('Waiting for local bridge (run start_kick_bridge.bat)', 'warn', false);
+                    };
+
+                    ws.onclose = () => {
+                        if (!this.kickManualStop) {
+                            this.setKickStatus('Waiting for local bridge (run start_kick_bridge.bat)', 'warn', false);
+                            this.kickReconnectTimer = setTimeout(() => this.connectKickBridge(url), 3500);
+                        }
+                    };
+                } catch (err) {
+                    this.setKickStatus(err.message || 'Invalid Bridge URL', 'err', false);
+                }
+            },
+
+            setBackgroundMode(mode) {
+                config.bgMode = mode;
+                document.body.classList.remove('bg-transparent', 'bg-greenscreen', 'bg-preview');
+                document.body.classList.add(`bg-${mode}`);
+
+                const watermark = document.getElementById('previewWatermark');
+                if (watermark) {
+                    watermark.style.display = (mode === 'preview' && config.uiVisible) ? 'flex' : 'none';
+                }
+
+                document.querySelectorAll('.bg-mode-btn').forEach(btn => {
+                    btn.classList.toggle('active', btn.dataset.bg === mode);
+                });
+            },
+
+            setUIVisible(visible) {
+                config.uiVisible = visible;
+                const panel = document.getElementById('controlPanel');
+                const watermark = document.getElementById('previewWatermark');
+                const label = document.getElementById('toggleBtnLabel');
+
+                panel.classList.toggle('hidden', !visible);
+                label.textContent = visible ? 'Hide Controls' : 'Voodoo Controls';
+                if (watermark) {
+                    watermark.style.display = (visible && config.bgMode === 'preview') ? 'flex' : 'none';
+                }
+            },
+
+            activateTab(tabName) {
+                document.querySelectorAll('.tab-btn').forEach(b => {
+                    b.classList.toggle('active', b.dataset.tab === tabName);
+                });
+                document.querySelectorAll('.tab-content').forEach(tc => {
+                    tc.classList.toggle('hidden', tc.id !== `tab-${tabName}`);
+                });
+            },
+
+            bindGlobalDelegation() {
+                document.addEventListener('click', (e) => {
+                    const tabBtn = e.target.closest('[data-tab]');
+                    if (tabBtn) { this.activateTab(tabBtn.dataset.tab); return; }
+
+                    const quickCmdBtn = e.target.closest('[data-quick-cmd]');
+                    if (quickCmdBtn) { this.triggerRandomCommand(quickCmdBtn.dataset.quickCmd); return; }
+
+                    const streamerCmdBtn = e.target.closest('[data-streamer-cmd]');
+                    if (streamerCmdBtn) { this.handleChatMessage('voodoogirl', streamerCmdBtn.dataset.streamerCmd); return; }
+
+                    const bgBtn = e.target.closest('[data-bg]');
+                    if (bgBtn) { this.setBackgroundMode(bgBtn.dataset.bg); return; }
+
+                    const actionBtn = e.target.closest('[data-action]');
+                    if (!actionBtn) return;
+
+                    switch (actionBtn.dataset.action) {
+                        case 'toggle-panel': this.setUIVisible(!config.uiVisible); break;
+                        case 'obs-clean': this.setBackgroundMode('transparent'); this.setUIVisible(false); break;
+                        case 'spawn': this.spawnRandomChatter(); break;
+                        case 'clear-all': this.clearAllAvatars(); break;
+                        case 'sim-send': {
+                            const user = document.getElementById('simUser').value || 'HexKitty';
+                            const msgInput = document.getElementById('simMsg');
+                            const msg = msgInput.value.trim();
+                            if (msg) { this.handleChatMessage(user, msg); msgInput.value = ''; }
+                            break;
+                        }
+                        case 'connect-twitch':
+                            this.connectTwitch(document.getElementById('twitchChannelInput').value);
+                            break;
+                        case 'connect-kick':
+                            this.connectKickBridge(document.getElementById('kickBridgeUrlInput').value);
+                            break;
+                        case 'disconnect-kick':
+                            this.disconnectKick(true);
+                            break;
+                    }
+                });
+
+                document.addEventListener('input', (e) => {
+                    switch (e.target.id) {
+                        case 'scaleSlider':
+                            config.scale = parseFloat(e.target.value);
+                            document.getElementById('scaleVal').textContent = `${config.scale.toFixed(1)}x`;
+                            break;
+                        case 'speedSlider':
+                            config.baseSpeed = parseInt(e.target.value, 10);
+                            document.getElementById('speedVal').textContent = `${config.baseSpeed} px/s`;
+                            break;
+                        case 'bubbleDurSlider':
+                            config.bubbleDuration = parseFloat(e.target.value);
+                            document.getElementById('bubbleDurVal').textContent = `${config.bubbleDuration.toFixed(1)}s`;
+                            break;
+                        case 'floorSlider':
+                            config.floorOffset = parseInt(e.target.value, 10);
+                            document.getElementById('floorVal').textContent = `${config.floorOffset} px`;
+                            break;
+                        case 'timeoutSlider':
+                            config.inactivityMinutes = parseInt(e.target.value, 10);
+                            document.getElementById('timeoutVal').textContent = `${config.inactivityMinutes} min`;
+                            break;
+                    }
+                });
+
+                document.addEventListener('change', (e) => {
+                    switch (e.target.id) {
+                        case 'demoModeToggle':
+                            config.demoMode = e.target.checked;
+                            if (config.demoMode && this.avatars.size === 0) {
+                                for (const item of DEMO_CREW) {
+                                    this.getOrCreateAvatar(item.name, { type: item.type, accent: item.accent });
+                                }
+                            }
+                            break;
+                        case 'postOutcomesToggle':
+                            config.postOutcomesToChat = e.target.checked;
+                            break;
+                        case 'bubblesToggle': config.showBubbles = e.target.checked; break;
+                        case 'shadowsToggle': config.showShadows = e.target.checked; break;
+                    }
+                });
+
+                document.addEventListener('keydown', (e) => {
+                    if (e.target.id === 'simMsg' && e.key === 'Enter') {
+                        const user = document.getElementById('simUser').value || 'HexKitty';
+                        const msg = e.target.value.trim();
+                        if (msg) { this.handleChatMessage(user, msg); e.target.value = ''; }
+                        return;
+                    }
+                    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+                    if (e.key.toLowerCase() === 'h') this.setUIVisible(!config.uiVisible);
+                });
+            },
+
+            loop(now) {
+                const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+                this.lastTime = now;
+
+                if (config.demoMode) {
+                    this.demoTimer += dt;
+                    if (this.demoTimer >= 3.8) {
+                        this.demoTimer = 0;
+                        if (this.avatars.size < 6) {
+                            this.spawnRandomChatter();
+                        } else if (this.boss && this.boss.state === 'active') {
+                            const list = Array.from(this.avatars.values());
+                            const actor = list[Math.floor(Math.random() * list.length)];
+                            this.handleChatMessage(actor.username, '!battle');
+                        } else {
+                            const list = Array.from(this.avatars.values());
+                            const actor = list[Math.floor(Math.random() * list.length)];
+                            const roll = Math.random();
+                            if (roll < 0.18) this.handleChatMessage(actor.username, '!fish');
+                            else if (roll < 0.30) this.handleChatMessage(actor.username, '!fight');
+                            else if (roll < 0.44) this.handleChatMessage(actor.username, '!scoot');
+                            else if (roll < 0.56) this.handleChatMessage(actor.username, '!poop');
+                            else if (roll < 0.68) this.handleChatMessage(actor.username, '!dance');
+                            else if (roll < 0.78) this.handleChatMessage(actor.username, '!hug');
+                            else this.handleChatMessage(actor.username, DEMO_CHATS[Math.floor(Math.random() * DEMO_CHATS.length)]);
+                        }
+                    }
+                }
+
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+                // Screen shake for !earthquake
+                ctx.save();
+                if (this.screenShakeTimer > 0) {
+                    this.screenShakeTimer = Math.max(0, this.screenShakeTimer - dt);
+                    const mag = 12 * Math.min(1, this.screenShakeTimer);
+                    ctx.translate((Math.random() - 0.5) * mag * 2, (Math.random() - 0.5) * mag * 1.4);
+                }
+
+                // Spotlight overlay beam
+                if (this.spotlight) {
+                    this.spotlight.timer -= dt;
+                    const targetAv = this.avatars.get(this.spotlight.targetKey);
+                    if (!targetAv || this.spotlight.timer <= 0) {
+                        this.spotlight = null;
+                    } else {
+                        const floorY = this.getFloorY();
+                        const grad = ctx.createLinearGradient(targetAv.x, 0, targetAv.x, floorY);
+                        grad.addColorStop(0, 'rgba(250, 204, 21, 0.32)');
+                        grad.addColorStop(1, 'rgba(250, 204, 21, 0.06)');
+                        ctx.fillStyle = grad;
+                        ctx.beginPath();
+                        ctx.moveTo(targetAv.x - 30 * config.scale, 0);
+                        ctx.lineTo(targetAv.x + 30 * config.scale, 0);
+                        ctx.lineTo(targetAv.x + 95 * config.scale, floorY + 10);
+                        ctx.lineTo(targetAv.x - 95 * config.scale, floorY + 10);
+                        ctx.closePath();
+                        ctx.fill();
+                    }
+                }
+
+                // Race update & finish line
+                if (this.race && this.race.active) {
+                    const floorY = this.getFloorY();
+                    ctx.save();
+                    ctx.strokeStyle = 'rgba(52, 211, 153, 0.9)';
+                    ctx.lineWidth = 4;
+                    ctx.setLineDash([10, 8]);
+                    ctx.beginPath();
+                    ctx.moveTo(this.race.finishX, floorY - 140 * config.scale);
+                    ctx.lineTo(this.race.finishX, floorY + 6);
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+                    ctx.font = `800 ${Math.round(14 * config.scale)}px system-ui, sans-serif`;
+                    ctx.fillStyle = '#34d399';
+                    ctx.textAlign = 'center';
+                    ctx.fillText('FINISH', this.race.finishX, floorY - 148 * config.scale);
+                    ctx.restore();
+
+                    this.race.timer -= dt;
+                    for (const av of this.avatars.values()) {
+                        const spd = this.race.speeds.get(av.key) || 120;
+                        av.x += spd * dt;
+                        av.facing = 1;
+                        if (av.x >= this.race.finishX && !this.race.winner) {
+                            this.race.winner = av;
+                            this.race.active = false;
+                            av.jump(360);
+                            av.setBadge('🏆 WINNER!', 6);
+                            const winMsg = `🏁 ${av.username} won the race!`;
+                            this.logActivity(winMsg);
+                            this.sendToKickChat(winMsg, true);
+                            this.particles.push(new Particle({
+                                x: av.x, y: floorY - 140 * config.scale,
+                                vy: -30, life: 3.0, size: 22 * config.scale,
+                                color: '#facc15', text: `🏆 ${av.username} WINS!`, type: 'text'
+                            }));
+                            break;
+                        }
+                    }
+                    if (this.race.timer <= 0) this.race = null;
+                }
+
+                // Ticking Bomb event
+                if (this.bomb) {
+                    const floorY = this.getFloorY();
+                    if (!this.bomb.landed) {
+                        this.bomb.vy -= 900 * dt;
+                        this.bomb.y += this.bomb.vy * dt;
+                        if (this.bomb.y <= 0) {
+                            this.bomb.y = 0;
+                            this.bomb.vy = 0;
+                            this.bomb.landed = true;
+                        }
+                    }
+                    this.bomb.fuse -= dt;
+                    const drawY = floorY - this.bomb.y - 22 * config.scale;
+                    ctx.save();
+                    ctx.font = `${Math.round(36 * config.scale)}px system-ui, sans-serif`;
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText('💣', this.bomb.x, drawY);
+                    ctx.font = `800 ${Math.round(14 * config.scale)}px system-ui, sans-serif`;
+                    ctx.fillStyle = this.bomb.fuse < 1.2 ? '#ef4444' : '#facc15';
+                    ctx.fillText(this.bomb.fuse.toFixed(1) + 's', this.bomb.x, drawY - 28 * config.scale);
+                    ctx.restore();
+
+                    if (this.bomb.fuse <= 0) {
+                        const bx = this.bomb.x;
+                        this.spawnBurst(bx, floorY - 25 * config.scale, '#ef4444', 32);
+                        this.spawnBurst(bx, floorY - 25 * config.scale, '#facc15', 22);
+                        this.particles.push(new Particle({
+                            x: bx, y: floorY - 80 * config.scale,
+                            vy: -40, life: 1.5, size: 26 * config.scale,
+                            color: '#ef4444', text: '💥 BOOM!!', type: 'text'
+                        }));
+                        this.screenShakeTimer = 0.65;
+                        for (const av of this.avatars.values()) {
+                            const dist = av.x - bx;
+                            if (Math.abs(dist) < 320 * config.scale) {
+                                av.vy = 380 + Math.random() * 140;
+                                av.y = 6;
+                                av.state = 'dazed';
+                                av.stateTimer = 3.0;
+                                av.x += (dist >= 0 ? 1 : -1) * 90 * config.scale;
+                            }
+                        }
+                        this.bomb = null;
+                    }
+                }
+
+                // UFO abduction event
+                if (this.ufo) {
+                    this.ufo.timer -= dt;
+                    const floorY = this.getFloorY();
+                    if (this.ufo.timer > 2.2) {
+                        this.ufo.x += Math.sin(this.ufo.timer * 2.5) * 180 * dt;
+                        this.ufo.x = Math.max(90, Math.min(canvas.width - 90, this.ufo.x));
+                        const beamGrad = ctx.createLinearGradient(this.ufo.x, this.ufo.y, this.ufo.x, floorY);
+                        beamGrad.addColorStop(0, 'rgba(74, 222, 128, 0.42)');
+                        beamGrad.addColorStop(1, 'rgba(74, 222, 128, 0.08)');
+                        ctx.fillStyle = beamGrad;
+                        ctx.beginPath();
+                        ctx.moveTo(this.ufo.x - 28 * config.scale, this.ufo.y + 10);
+                        ctx.lineTo(this.ufo.x + 28 * config.scale, this.ufo.y + 10);
+                        ctx.lineTo(this.ufo.x + 110 * config.scale, floorY);
+                        ctx.lineTo(this.ufo.x - 110 * config.scale, floorY);
+                        ctx.closePath();
+                        ctx.fill();
+
+                        for (const av of this.avatars.values()) {
+                            if (Math.abs(av.x - this.ufo.x) < 110 * config.scale) {
+                                av.y = Math.min(floorY - this.ufo.y - 40, av.y + 220 * dt);
+                                av.vy = 0;
+                            }
+                        }
+                    } else {
+                        this.ufo.y -= 260 * dt;
+                        if (this.ufo.timer <= 0) {
+                            for (const av of this.avatars.values()) {
+                                av.x = 70 + Math.random() * Math.max(100, canvas.width - 140);
+                                av.vy = 0;
+                            }
+                            this.ufo = null;
+                        }
+                    }
+                    if (this.ufo) {
+                        ctx.save();
+                        ctx.font = `${Math.round(52 * config.scale)}px system-ui, sans-serif`;
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'middle';
+                        ctx.fillText('🛸', this.ufo.x, this.ufo.y);
+                        ctx.restore();
+                    }
+                }
+
+                if (this.boss) {
+                    this.boss.update(dt);
+                    if (this.boss) this.boss.draw(ctx);
+                }
+
+                const maxIdleMs = config.inactivityMinutes * 60 * 1000;
+                const sortedAvatars = Array.from(this.avatars.values());
+
+                for (const avatar of sortedAvatars) {
+                    if (!config.demoMode && (now - avatar.lastActive > maxIdleMs)) {
+                        this.avatars.delete(avatar.key);
+                        this.updateCountBadge();
+                        continue;
+                    }
+                    avatar.update(dt);
+                }
+
+                sortedAvatars.sort((a, b) => a.y - b.y);
+                for (const avatar of sortedAvatars) avatar.draw(ctx);
+
+                for (let i = this.particles.length - 1; i >= 0; i--) {
+                    const p = this.particles[i];
+                    p.update(dt);
+                    if (p.life <= 0) this.particles.splice(i, 1);
+                    else p.draw(ctx);
+                }
+
+                ctx.restore();
+                requestAnimationFrame((t) => this.loop(t));
+            }
+        };
+
+        window.app = app;
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', () => app.init());
+        } else {
+            app.init();
+        }
+    })();
+    </script>
+</body>
+</html>

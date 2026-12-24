@@ -1,0 +1,16 @@
+{
+  "name": "voodoogirl-kick-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cloud-ready Kick OAuth 2.1 + Webhook + WebSocket bridge and dashboard for OBS Stream Avatars",
+  "main": "kick_bridge.js",
+  "scripts": {
+    "start": "node kick_bridge.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

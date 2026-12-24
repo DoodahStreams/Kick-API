@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VoodooGirl // Kick Bridge Dashboard</title>
+  <style>
+    :root {
+      --bg: #07080f;
+      --panel: #0f1220;
+      --panel-alt: #14182b;
+      --border: #252b48;
+      --cyan: #00f0ff;
+      --pink: #ff2a85;
+      --green: #00ff9d;
+      --amber: #ffb800;
+      --red: #ff3b5c;
+      --text: #eef2ff;
+      --muted: #8b95b8;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background:
+        radial-gradient(circle at 12% 10%, rgba(0, 240, 255, 0.12), transparent 35%),
+        radial-gradient(circle at 88% 12%, rgba(255, 42, 133, 0.12), transparent 35%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 20px;
+    }
+
+    .shell { max-width: 1220px; margin: 0 auto; display: grid; gap: 16px; }
+
+    .topbar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 14px; background: linear-gradient(135deg, rgba(15, 18, 32, 0.95), rgba(20, 24, 43, 0.92));
+      border: 1px solid var(--border); border-radius: 14px; padding: 16px 20px;
+      box-shadow: 0 0 28px rgba(0, 240, 255, 0.08);
+    }
+
+    .brand { display: flex; flex-direction: column; gap: 4px; }
+    .brand h1 {
+      font-size: 1.35rem; letter-spacing: 0.06em; text-transform: uppercase;
+      background: linear-gradient(90deg, var(--cyan), var(--pink));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; font-weight: 800;
+    }
+    .brand span { font-size: 0.82rem; color: var(--muted); letter-spacing: 0.04em; }
+
+    .auth-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+    .btn {
+      border: 1px solid var(--border); background: var(--panel-alt); color: var(--text);
+      padding: 10px 16px; border-radius: 10px; font-weight: 700; font-size: 0.88rem;
+      cursor: pointer; transition: transform 0.12s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+      text-decoration: none; display: inline-flex; align-items: center; gap: 8px;
+    }
+    .btn:hover { transform: translateY(-1px); border-color: var(--cyan); box-shadow: 0 0 14px rgba(0, 240, 255, 0.25); }
+    .btn-kick {
+      background: linear-gradient(135deg, #00e676, #00c853); color: #06120a;
+      border-color: #00ff9d; box-shadow: 0 0 18px rgba(0, 255, 157, 0.28);
+    }
+    .btn-kick:hover { border-color: #ffffff; box-shadow: 0 0 24px rgba(0, 255, 157, 0.45); }
+    .btn-pink {
+      background: linear-gradient(135deg, var(--pink), #b81d62);
+      border-color: rgba(255, 42, 133, 0.7); color: #fff;
+    }
+    .btn-pink:hover { box-shadow: 0 0 18px rgba(255, 42, 133, 0.4); border-color: #fff; }
+    .btn-cyan {
+      background: linear-gradient(135deg, rgba(0, 240, 255, 0.22), rgba(0, 140, 255, 0.22));
+      border-color: rgba(0, 240, 255, 0.6); color: var(--cyan);
+    }
+
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    .card {
+      background: rgba(15, 18, 32, 0.92); border: 1px solid var(--border);
+      border-radius: 14px; padding: 16px;
+    }
+    .stat-label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); margin-bottom: 6px; }
+    .stat-value { font-size: 1.05rem; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 10px var(--amber); flex-shrink: 0; }
+    .dot.ok { background: var(--green); box-shadow: 0 0 10px var(--green); }
+    .dot.err { background: var(--red); box-shadow: 0 0 10px var(--red); }
+
+    .main-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; }
+    @media (max-width: 900px) { .main-grid { grid-template-columns: 1fr; } }
+
+    .section-title {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--border);
+    }
+    .section-title h2 { font-size: 0.95rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--cyan); }
+
+    .trigger-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 10px; margin-bottom: 16px; }
+    .trigger-btn {
+      background: var(--panel-alt); border: 1px solid var(--border); border-radius: 10px;
+      padding: 14px 10px; color: var(--text); font-weight: 700; font-size: 0.85rem;
+      cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 6px; transition: all 0.14s ease;
+    }
+    .trigger-btn span.sub { font-size: 0.7rem; font-weight: 500; color: var(--muted); }
+    .trigger-btn:hover { border-color: var(--pink); box-shadow: 0 0 16px rgba(255, 42, 133, 0.28); transform: translateY(-2px); }
+
+    .field-row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+    input[type="text"], input[type="password"] {
+      flex: 1; min-width: 180px; background: #090b14; border: 1px solid var(--border);
+      border-radius: 8px; padding: 9px 12px; color: var(--text); font-size: 0.85rem; outline: none;
+    }
+    input:focus { border-color: var(--cyan); box-shadow: 0 0 0 2px rgba(0, 240, 255, 0.15); }
+
+    .chat-box {
+      height: 360px; overflow-y: auto; background: #090b14; border: 1px solid var(--border);
+      border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 0.88rem;
+    }
+    .chat-msg {
+      padding: 7px 10px; border-radius: 8px; background: rgba(20, 24, 43, 0.75);
+      border-left: 3px solid var(--cyan); line-height: 1.35; word-break: break-word;
+    }
+    .chat-msg.sys { border-left-color: var(--pink); color: var(--muted); font-size: 0.8rem; }
+    .chat-user { font-weight: 800; color: var(--cyan); margin-right: 6px; }
+    .chat-time { font-size: 0.7rem; color: var(--muted); float: right; margin-left: 8px; }
+
+    .toast { margin-top: 10px; font-size: 0.8rem; min-height: 1.2em; color: var(--green); }
+    .toast.err { color: var(--red); }
+
+    details { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
+    summary { cursor: pointer; font-size: 0.8rem; color: var(--muted); font-weight: 600; user-select: none; }
+    summary:hover { color: var(--cyan); }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <h1>VoodooGirl // Kick Bridge</h1>
+        <span>Live Channel Control &amp; OBS Overlay Relay</span>
+      </div>
+      <div class="auth-actions">
+        <a href="/auth/login" class="btn btn-kick" id="connectKickBtn">⚡ Connect with Kick</a>
+        <button class="btn btn-cyan" id="copyWsBtn" type="button">Copy OBS WS URL</button>
+      </div>
+    </header>
+
+    <section class="stats">
+      <div class="card">
+        <div class="stat-label">Channel Connection</div>
+        <div class="stat-value">
+          <span class="dot" id="kickDot"></span>
+          <span id="kickStatus">Checking...</span>
+        </div>
+      </div>
+      <div class="card">
+        <div class="stat-label">Connected Channel</div>
+        <div class="stat-value" id="channelName">#voodoogirl</div>
+      </div>
+      <div class="card">
+        <div class="stat-label">OBS Overlays Active</div>
+        <div class="stat-value" id="obsCount">0 connected</div>
+      </div>
+      <div class="card">
+        <div class="stat-label">Token / Auth Status</div>
+        <div class="stat-value" id="tokenExpiry">—</div>
+      </div>
+    </section>
+
+    <div class="main-grid">
+      <section class="card">
+        <div class="section-title">
+          <h2>Manual OBS Trigger Deck</h2>
+          <span style="font-size:0.75rem;color:var(--muted);">Sends to connected overlays</span>
+        </div>
+
+        <div class="trigger-grid">
+          <button class="trigger-btn" type="button" data-action="sabotage_spin">
+            🎡 Spin Wheel<span class="sub">sabotage_spin</span>
+          </button>
+          <button class="trigger-btn" type="button" data-action="avatar_wave">
+            👋 Avatar Wave<span class="sub">avatar_wave</span>
+          </button>
+          <button class="trigger-btn" type="button" data-action="avatar_dance">
+            💃 Dance Party<span class="sub">avatar_dance</span>
+          </button>
+          <button class="trigger-btn" type="button" data-action="avatar_jump">
+            🦘 Crowd Jump<span class="sub">avatar_jump</span>
+          </button>
+          <button class="trigger-btn" type="button" data-action="start_race">
+            🏁 Start Race<span class="sub">start_race</span>
+          </button>
+          <button class="trigger-btn" type="button" data-action="test_alert">
+            ✨ Test Alert<span class="sub">test_alert</span>
+          </button>
+        </div>
+
+        <div class="stat-label" style="margin-top:6px;">Admin Secret (required for protected actions)</div>
+        <div class="field-row">
+          <input type="password" id="adminSecret" placeholder="BRIDGE_TOKEN_SECRET (saved in browser)" />
+          <button class="btn" id="saveSecretBtn" type="button">Save</button>
+        </div>
+
+        <div class="stat-label" style="margin-top:14px;">Custom Trigger Payload</div>
+        <div class="field-row">
+          <input type="text" id="customAction" placeholder="e.g. boss_spawn" />
+          <button class="btn btn-pink" id="sendCustomBtn" type="button">Fire</button>
+        </div>
+
+        <div class="toast" id="actionToast"></div>
+
+        <details>
+          <summary>Manual Centrifugo JWT Fallback (optional)</summary>
+          <div class="field-row">
+            <input type="password" id="jwtInput" placeholder="Paste eyJ... Centrifugo JWT" />
+            <button class="btn btn-cyan" id="pushJwtBtn" type="button">Update JWT</button>
+          </div>
+        </details>
+      </section>
+
+      <section class="card">
+        <div class="section-title">
+          <h2>Live Chat Feed</h2>
+          <button class="btn" id="clearChatBtn" type="button" style="padding:4px 10px;font-size:0.74rem;">Clear</button>
+        </div>
+        <div class="chat-box" id="chatBox">
+          <div class="chat-msg sys">Connecting to bridge WebSocket...</div>
+        </div>
+        <div class="field-row" style="margin-top: 12px;">
+          <input type="text" id="chatSendInput" maxlength="500" placeholder="Send a message to Kick chat..." />
+          <button class="btn btn-kick" id="chatSendBtn" type="button">Send</button>
+        </div>
+        <div class="toast" id="chatToast" style="margin-top:6px;"></div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${proto}//${location.host}`;
+    const chatBox = document.getElementById('chatBox');
+    const toastEl = document.getElementById('actionToast');
+    const secretInput = document.getElementById('adminSecret');
+    const chatSendInput = document.getElementById('chatSendInput');
+    const chatSendBtn = document.getElementById('chatSendBtn');
+    const chatToast = document.getElementById('chatToast');
+
+    secretInput.value = localStorage.getItem('bridge_secret') || '';
+
+    function showToast(msg, isErr = false) {
+      toastEl.textContent = msg;
+      toastEl.className = isErr ? 'toast err' : 'toast';
+      setTimeout(() => { if (toastEl.textContent === msg) toastEl.textContent = ''; }, 4000);
+    }
+
+    function showChatToast(msg, isErr = false) {
+      chatToast.textContent = msg;
+      chatToast.className = isErr ? 'toast err' : 'toast';
+      setTimeout(() => { if (chatToast.textContent === msg) chatToast.textContent = ''; }, 4000);
+    }
+
+    function appendMsg({ username, content, sys = false }) {
+      const div = document.createElement('div');
+      div.className = sys ? 'chat-msg sys' : 'chat-msg';
+      const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      const t = document.createElement('span');
+      t.className = 'chat-time';
+      t.textContent = time;
+      div.appendChild(t);
+      if (!sys && username) {
+        const u = document.createElement('span');
+        u.className = 'chat-user';
+        u.textContent = username + ':';
+        div.appendChild(u);
+      }
+      const c = document.createElement('span');
+      c.textContent = content;
+      div.appendChild(c);
+      chatBox.appendChild(div);
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
+    document.getElementById('copyWsBtn').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(wsUrl);
+        showToast(`Copied ${wsUrl}`);
+      } catch {
+        showToast(`OBS URL: ${wsUrl}`);
+      }
+    });
+
+    document.getElementById('saveSecretBtn').addEventListener('click', () => {
+      localStorage.setItem('bridge_secret', secretInput.value.trim());
+      showToast('Admin secret saved in browser.');
+    });
+
+    async function refreshHealth() {
+      try {
+        const res = await fetch('/health');
+        const data = await res.json();
+        document.getElementById('channelName').textContent = `#${data.channel || 'voodoogirl'}`;
+        document.getElementById('obsCount').textContent = `${data.obsClients ?? 0} connected`;
+        document.getElementById('kickStatus').textContent = data.status || 'Unknown';
+
+        const dot = document.getElementById('kickDot');
+        dot.className = 'dot';
+        const s = (data.status || '').toLowerCase();
+        if (s.includes('connected') || s.includes('oauth ready')) dot.classList.add('ok');
+        else if (s.includes('expired')) dot.classList.add('err');
+
+        if (data.oauthConnected) {
+          document.getElementById('tokenExpiry').textContent = 'OAuth Active';
+        } else if (data.tokenExpiresAt) {
+          const exp = new Date(data.tokenExpiresAt);
+          const mins = Math.round((exp.getTime() - Date.now()) / 60000);
+          document.getElementById('tokenExpiry').textContent = mins > 0 ? `Expires in ${mins}m` : 'Expired';
+        } else {
+          document.getElementById('tokenExpiry').textContent = data.hasToken ? 'Active' : 'Not connected';
+        }
+      } catch {
+        document.getElementById('kickStatus').textContent = 'Bridge offline';
+        document.getElementById('kickDot').className = 'dot err';
+      }
+    }
+
+    refreshHealth();
+    setInterval(refreshHealth, 10000);
+
+    let ws;
+    function connectWs() {
+      ws = new WebSocket(wsUrl);
+      ws.onopen = () => appendMsg({ sys: true, content: `Connected to ${wsUrl}` });
+      ws.onmessage = (evt) => {
+        try {
+          const pkt = JSON.parse(evt.data);
+          if (pkt.type === 'chat') appendMsg({ username: pkt.username, content: pkt.content });
+          else if (pkt.type === 'status' && pkt.log) { appendMsg({ sys: true, content: pkt.log }); refreshHealth(); }
+          else if (pkt.type === 'trigger') appendMsg({ sys: true, content: `[TRIGGER] ${pkt.action}` });
+        } catch {}
+      };
+      ws.onclose = () => {
+        appendMsg({ sys: true, content: 'Disconnected. Reconnecting in 3s...' });
+        setTimeout(connectWs, 3000);
+      };
+    }
+    connectWs();
+
+    async function fireTrigger(action) {
+      const secret = secretInput.value.trim();
+      try {
+        const res = await fetch('/api/trigger', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...(secret ? { Authorization: `Bearer ${secret}` } : {}) },
+          body: JSON.stringify({ action, source: 'dashboard' })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        showToast(`Fired trigger: ${action}`);
+      } catch (err) {
+        showToast(`Trigger failed: ${err.message}`, true);
+      }
+    }
+
+    document.querySelectorAll('.trigger-btn').forEach((btn) => {
+      btn.addEventListener('click', () => fireTrigger(btn.dataset.action));
+    });
+
+    document.getElementById('sendCustomBtn').addEventListener('click', () => {
+      const val = document.getElementById('customAction').value.trim();
+      if (!val) return showToast('Enter a custom action name first.', true);
+      fireTrigger(val);
+    });
+
+    document.getElementById('pushJwtBtn').addEventListener('click', async () => {
+      const token = document.getElementById('jwtInput').value.trim();
+      const secret = secretInput.value.trim();
+      if (!token.startsWith('eyJ')) return showToast('Token must start with eyJ', true);
+      try {
+        const res = await fetch('/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...(secret ? { Authorization: `Bearer ${secret}` } : {}) },
+          body: JSON.stringify({ token })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        showToast('JWT updated & reconnecting!');
+        document.getElementById('jwtInput').value = '';
+        refreshHealth();
+      } catch (err) {
+        showToast(`JWT update failed: ${err.message}`, true);
+      }
+    });
+
+    async function sendToKickChat() {
+      const content = chatSendInput.value.trim();
+      const secret = secretInput.value.trim();
+      if (!content) return;
+      chatSendBtn.disabled = true;
+      try {
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...(secret ? { Authorization: `Bearer ${secret}` } : {}) },
+          body: JSON.stringify({ content })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        chatSendInput.value = '';
+        showChatToast('Sent to Kick chat!');
+      } catch (err) {
+        showChatToast(`Send failed: ${err.message}`, true);
+      } finally {
+        chatSendBtn.disabled = false;
+        chatSendInput.focus();
+      }
+    }
+
+    chatSendBtn.addEventListener('click', sendToKickChat);
+    chatSendInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendToKickChat(); });
+
+    document.getElementById('clearChatBtn').addEventListener('click', () => {
+      chatBox.innerHTML = '';
+    });
+  </script>
+</body>
+</html>
