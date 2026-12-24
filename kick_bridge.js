@@ -1,12 +1,13 @@
 /**
- * kick_bridge.js — Refreshed Kick Bridge & Choreographed Overlay
- *   - Actions automatically post to Kick chat (set ACTION_CHAT_MESSAGES=0 to disable)
- *   - Single bold nameplate pinned ABOVE every character (no duplicates)
- *   - Hard-stop frozenX guard via lockAvatarAtX() so avatars never drift mid-action
+ * kick_bridge.js — Full Refreshed Kick Bridge & Choreographed Overlay
+ *   - Cache-Control: no-store on /overlay so OBS always loads the latest build
+ *   - Dashboard Test Avatars toggle + Clear Test Avatars button (synced via WS)
+ *   - Resilient Centrifugo & webhook chat parsing + [CMD] client-count logging
+ *   - Default-ON Kick chat action announcements (ACTION_CHAT_MESSAGES=0 to disable)
+ *   - Single bold nameplate above each avatar (no duplicates)
+ *   - Hard-stop frozenX guard via lockAvatarAtX()
  *   - Detailed Metallic SVG Flying Saucer (!ufo) with tractor beam & spin-away exit
- *   - 3x Rat King Boss with tracking bold HUD, !attack sprint-to-boss, and shockwave counter-attack
- *   - Full suite: !fight, !poop (10s), !scoot (10s), !pie (screen splat), !slip, !bonk,
- *                 !anvil (SVG 1000T drop), !swap, !faint, !zoomies, !fish (20s), group actions
+ *   - 3x Rat King Boss with tracking bold HUD, !attack runner, and 3rd-hit counter-attack
  */
 
 const crypto = require('crypto');
@@ -26,7 +27,6 @@ let broadcasterUserId = Number(process.env.BROADCASTER_USER_ID || 2009713);
 let chatroomId = Number(process.env.CHATROOM_ID || 2002217);
 
 const BRIDGE_TOKEN_SECRET = (process.env.BRIDGE_TOKEN_SECRET || '').trim();
-// Default ON so triggered actions are announced in Kick chat unless explicitly disabled with ACTION_CHAT_MESSAGES=0
 const ACTION_CHAT_MESSAGES = process.env.ACTION_CHAT_MESSAGES !== '0';
 
 // Kick OAuth 2.1 (id.kick.com)
@@ -59,7 +59,8 @@ const KICK_COOKIE = (process.env.KICK_COOKIE || '').trim();
 
 let overlaySettings = {
     avatarScale: 1.0,
-    idleTimeoutMs: 20 * 60 * 1000
+    idleTimeoutMs: 20 * 60 * 1000,
+    showTestAvatars: false
 };
 
 const STATIC_IMAGES = {
@@ -151,7 +152,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 10px var(--amber); flex-shrink: 0; }
     .dot.ok { background: var(--green); box-shadow: 0 0 10px var(--green); }
     .dot.err { background: var(--red); box-shadow: 0 0 10px var(--red); }
-    .controls-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; align-items: center; }
+    .controls-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; align-items: center; }
     .control-group { display: flex; flex-direction: column; gap: 6px; }
     .control-header { display: flex; justify-content: space-between; align-items: center; font-size: 0.82rem; font-weight: 700; }
     .control-val { color: var(--cyan); font-family: ui-monospace, SFMono-Regular, monospace; }
@@ -209,7 +210,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     <header class="topbar">
       <div class="brand">
         <h1>VoodooGirl // Kick Bridge</h1>
-        <span>Chat Announcements ON · FrozenX Actions · Metallic Saucer · Rat King Counter</span>
+        <span>No-Cache Overlay · Test Avatars Control · Live WS Trigger Logs · Rat King Counter</span>
       </div>
       <div class="auth-actions">
         <a href="/auth/login" class="btn btn-kick" id="connectKickBtn">Connect with Kick</a>
@@ -260,8 +261,18 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           <option value="0">Never (Keep on screen)</option>
         </select>
       </div>
+      <div class="control-group">
+        <div class="control-header">
+          <label>Test Avatars (Demo Cast)</label>
+          <span class="control-val" id="testAvatarsVal">OFF</span>
+        </div>
+        <div class="field-row" style="margin-top:0;">
+          <button class="btn btn-cyan" id="toggleTestAvatarsBtn" type="button">Turn ON</button>
+          <button class="btn btn-pink" id="clearTestAvatarsBtn" type="button">Clear Test</button>
+        </div>
+      </div>
       <div class="control-group" style="align-items:flex-end; justify-content:center;">
-        <button class="btn btn-cyan" id="resetSettingsBtn" type="button">Reset Defaults (1x / 20m)</button>
+        <button class="btn btn-cyan" id="resetSettingsBtn" type="button">Reset Defaults</button>
       </div>
     </section>
 
@@ -324,7 +335,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           <button class="trigger-btn boss" type="button" data-action="boss_end">End Boss<span class="sub">boss_end</span></button>
         </div>
 
-        <div class="stat-label">Admin Secret (required for protected actions)</div>
+        <div class="stat-label">Admin Secret (optional if BRIDGE_TOKEN_SECRET is unset)</div>
         <div class="field-row">
           <input type="password" id="adminSecret" placeholder="BRIDGE_TOKEN_SECRET (saved in browser)" />
           <button class="btn" id="saveSecretBtn" type="button">Save</button>
@@ -381,6 +392,11 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     const scaleVal = document.getElementById('avatarScaleVal');
     const timeoutSelect = document.getElementById('idleTimeoutSelect');
     const timeoutVal = document.getElementById('idleTimeoutVal');
+    const testAvatarsVal = document.getElementById('testAvatarsVal');
+    const toggleTestAvatarsBtn = document.getElementById('toggleTestAvatarsBtn');
+    const clearTestAvatarsBtn = document.getElementById('clearTestAvatarsBtn');
+
+    let showTestAvatars = false;
 
     secretInput.value = localStorage.getItem('bridge_secret') || '';
     const savedPostAction = localStorage.getItem('post_action_chat');
@@ -401,6 +417,8 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     function syncControlLabels() {
       scaleVal.textContent = Number(scaleSlider.value).toFixed(2) + 'x';
       timeoutVal.textContent = formatTimeoutLabel(timeoutSelect.value);
+      testAvatarsVal.textContent = showTestAvatars ? 'ON' : 'OFF';
+      toggleTestAvatarsBtn.textContent = showTestAvatars ? 'Turn OFF' : 'Turn ON';
     }
     syncControlLabels();
 
@@ -413,7 +431,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       setTimeout(() => { if (chatToast.textContent === msg) chatToast.textContent = ''; }, 4000);
     }
 
-    async function pushOverlaySettings(quiet) {
+    async function pushOverlaySettings(quiet, extraPayload) {
       const avatarScale = Number(scaleSlider.value);
       const idleTimeoutMs = Number(timeoutSelect.value);
       localStorage.setItem('overlay_avatar_scale', String(avatarScale));
@@ -424,11 +442,11 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         const res = await fetch('/api/settings', {
           method: 'POST',
           headers: Object.assign({ 'Content-Type': 'application/json' }, secret ? { Authorization: 'Bearer ' + secret } : {}),
-          body: JSON.stringify({ avatarScale, idleTimeoutMs })
+          body: JSON.stringify(Object.assign({ avatarScale, idleTimeoutMs, showTestAvatars }, extraPayload || {}))
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
-        if (!quiet) showToast('Overlay settings updated (' + avatarScale.toFixed(2) + 'x · ' + formatTimeoutLabel(idleTimeoutMs) + ')');
+        if (!quiet) showToast('Overlay settings updated');
       } catch (err) {
         if (!quiet) showToast('Settings sync failed: ' + err.message, true);
       }
@@ -441,8 +459,17 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       scaleDebounce = setTimeout(() => pushOverlaySettings(true), 120);
     });
     timeoutSelect.addEventListener('change', () => pushOverlaySettings(false));
+    toggleTestAvatarsBtn.addEventListener('click', () => {
+      showTestAvatars = !showTestAvatars;
+      pushOverlaySettings(false, { clearTestAvatars: !showTestAvatars });
+    });
+    clearTestAvatarsBtn.addEventListener('click', () => {
+      showTestAvatars = false;
+      pushOverlaySettings(false, { clearTestAvatars: true });
+    });
     document.getElementById('resetSettingsBtn').addEventListener('click', () => {
-      scaleSlider.value = '1'; timeoutSelect.value = String(20 * 60 * 1000); pushOverlaySettings(false);
+      scaleSlider.value = '1'; timeoutSelect.value = String(20 * 60 * 1000); showTestAvatars = false;
+      pushOverlaySettings(false, { clearTestAvatars: true });
     });
 
     function appendMsg(opts) {
@@ -474,6 +501,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         if (data.overlaySettings) {
           if (typeof data.overlaySettings.avatarScale === 'number') scaleSlider.value = String(data.overlaySettings.avatarScale);
           if (typeof data.overlaySettings.idleTimeoutMs === 'number') timeoutSelect.value = String(data.overlaySettings.idleTimeoutMs);
+          if (typeof data.overlaySettings.showTestAvatars === 'boolean') showTestAvatars = data.overlaySettings.showTestAvatars;
           syncControlLabels();
         }
         const dot = document.getElementById('kickDot'); dot.className = 'dot';
@@ -650,25 +678,15 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     /* Boss HUD nested inside Boss Walker so it tracks the boss */
     .boss-bar-hud {
       width: calc(260px * var(--avatar-scale) * 1.45);
-      max-width: 92vw;
-      display: none;
-      flex-direction: column;
-      align-items: center;
-      gap: 3px;
-      margin-bottom: 4px;
-      z-index: 30;
-      pointer-events: none;
+      max-width: 92vw; display: none; flex-direction: column; align-items: center; gap: 3px;
+      margin-bottom: 4px; z-index: 30; pointer-events: none;
       filter: drop-shadow(0 0 14px rgba(255, 42, 133, 0.7));
     }
     .boss-bar-hud.active { display: flex; }
     .boss-title {
-      font-size: calc(1.05rem * var(--avatar-scale));
-      font-weight: 900;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
-      color: #ffffff;
-      text-shadow: 0 0 10px #ff2a85, 0 2px 4px #000;
-      white-space: nowrap;
+      font-size: calc(1.05rem * var(--avatar-scale)); font-weight: 900;
+      letter-spacing: 0.12em; text-transform: uppercase; color: #ffffff;
+      text-shadow: 0 0 10px #ff2a85, 0 2px 4px #000; white-space: nowrap;
     }
     .boss-bar-wrap {
       width: 100%; height: 14px; border-radius: 999px;
@@ -676,9 +694,8 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     }
     .boss-bar-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #ff2a85, #00f0ff); transition: width 0.22s ease; }
     .boss-hp-text {
-      font-size: calc(0.86rem * var(--avatar-scale));
-      font-weight: 900; color: #00f0ff; letter-spacing: 0.05em;
-      text-shadow: 0 2px 4px #000; white-space: nowrap;
+      font-size: calc(0.86rem * var(--avatar-scale)); font-weight: 900; color: #00f0ff;
+      letter-spacing: 0.05em; text-shadow: 0 2px 4px #000; white-space: nowrap;
     }
 
     .lane { position: absolute; left: 0; right: 0; bottom: 0; height: 240px; z-index: 10; overflow: visible; }
@@ -917,24 +934,53 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     const GROUP_ANIM_CLASSES = ['grp-ufo-abduct', 'grp-wave', 'grp-brawl', 'grp-dance', 'grp-jump', 'grp-freeze'];
     const GROUP_ACTIONS = new Set(['group_ufo', 'group_spotlight', 'group_brawl', 'group_mass_dance', 'group_conga', 'group_freeze']);
 
-    let overlayConfig = { avatarScale: 1.0, idleTimeoutMs: 20 * 60 * 1000 };
-    function applyOverlaySettings(next) {
-      if (!next || typeof next !== 'object') return;
-      if (typeof next.avatarScale === 'number' && !Number.isNaN(next.avatarScale)) {
-        overlayConfig.avatarScale = Math.max(0.6, Math.min(2.2, next.avatarScale));
-        document.documentElement.style.setProperty('--avatar-scale', String(overlayConfig.avatarScale));
-      }
-      if (typeof next.idleTimeoutMs === 'number' && !Number.isNaN(next.idleTimeoutMs)) {
-        overlayConfig.idleTimeoutMs = Math.max(0, next.idleTimeoutMs);
-      }
-    }
-
+    let overlayConfig = { avatarScale: 1.0, idleTimeoutMs: 20 * 60 * 1000, showTestAvatars: false };
     const avatarsByUser = new Map();
     let lastActiveUserKey = null, bannerTimer = null, bossBubbleTimer = null, fightTimer = null, calloutTimer = null;
     let freezeUntil = 0, spotlightTarget = null, spotlightUntil = 0, ufoBusy = false;
-    let bossActive = false, bossHp = 500, bossHitCount = 0;
+    let bossActive = false, bossIsDemo = false, bossHp = 500, bossHitCount = 0;
     const BOSS_MAX_HP = 500, BOSS_SPEED = 64, BOSS_COUNTER_EVERY = 3;
     let bossX = 900, bossDir = -1;
+
+    function spawnDemoCast() {
+      spawnOrUpdateAvatar('Cat', 'Meow!', 'cat', true);
+      spawnOrUpdateAvatar('Plug', 'Powered up!', 'plug', true);
+      spawnOrUpdateAvatar('Bat', 'Flapping in!', 'bat', true);
+      spawnOrUpdateAvatar('Frank', 'Alive!', 'frank', true);
+      spawnOrUpdateAvatar('Doll', 'Pinned!', 'doll', true);
+      spawnOrUpdateAvatar('Reaper', 'Ready.', 'reaper', true);
+      if (!bossActive) dropRatKingBoss(true);
+    }
+
+    function clearDemoAvatars() {
+      for (const [key, entry] of avatarsByUser.entries()) {
+        if (entry.isDemo) {
+          clearEntryAction(entry);
+          entry.el.remove();
+          avatarsByUser.delete(key);
+          if (lastActiveUserKey === key) lastActiveUserKey = null;
+        }
+      }
+      if (bossIsDemo && bossActive) endRatKingBoss('DEMO CLEARED');
+    }
+
+    function applyOverlaySettings(next, clearTest) {
+      if (next && typeof next === 'object') {
+        if (typeof next.avatarScale === 'number' && !Number.isNaN(next.avatarScale)) {
+          overlayConfig.avatarScale = Math.max(0.6, Math.min(2.2, next.avatarScale));
+          document.documentElement.style.setProperty('--avatar-scale', String(overlayConfig.avatarScale));
+        }
+        if (typeof next.idleTimeoutMs === 'number' && !Number.isNaN(next.idleTimeoutMs)) {
+          overlayConfig.idleTimeoutMs = Math.max(0, next.idleTimeoutMs);
+        }
+        if (typeof next.showTestAvatars === 'boolean') {
+          overlayConfig.showTestAvatars = next.showTestAvatars;
+          if (overlayConfig.showTestAvatars) spawnDemoCast();
+          else clearDemoAvatars();
+        }
+      }
+      if (clearTest) clearDemoAvatars();
+    }
 
     function showActionBanner(action, source) {
       actionLabel.textContent = source ? (action + ' · ' + source) : action;
@@ -951,8 +997,8 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       bossBarFill.style.width = Math.max(0, Math.min(100, (bossHp / BOSS_MAX_HP) * 100)) + '%';
       bossHpText.textContent = bossHp + ' / ' + BOSS_MAX_HP + ' HP · TYPE !attack';
     }
-    function dropRatKingBoss() {
-      bossActive = true; bossHp = BOSS_MAX_HP; bossHitCount = 0;
+    function dropRatKingBoss(isDemoFlag) {
+      bossActive = true; bossIsDemo = Boolean(isDemoFlag); bossHp = BOSS_MAX_HP; bossHitCount = 0;
       const width = window.innerWidth || 1920, bossW = 78 * overlayConfig.avatarScale * 3;
       bossX = Math.max(40, Math.min(width - bossW - 40, width * 0.62)); bossDir = -1;
       updateBossHud(); bossBarHud.classList.add('active'); bossWalker.classList.add('active'); bossWalker.classList.remove('dropping');
@@ -960,7 +1006,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       sayBossCatchphrase('We are Cooking'); showActionBanner('RAT KING (3×) DROPPED', 'boss');
     }
     function endRatKingBoss(msg) {
-      bossActive = false; bossHitCount = 0;
+      bossActive = false; bossIsDemo = false; bossHitCount = 0;
       bossBarHud.classList.remove('active'); bossWalker.classList.remove('active', 'dropping', 'attacking', 'hit');
       showActionBanner(msg || 'BOSS ENDED', 'boss');
     }
@@ -993,7 +1039,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       return { parkedX, spriteW, width };
     }
 
-    function spawnOrUpdateAvatar(username, text, forcedChar) {
+    function spawnOrUpdateAvatar(username, text, forcedChar, isDemoFlag) {
       const rawName = String(username || 'viewer').trim() || 'viewer', key = rawName.toLowerCase();
       let entry = avatarsByUser.get(key);
       const charKey = (forcedChar && CHARACTER_IMAGES[forcedChar]) ? forcedChar : (entry ? entry.charKey : pickCharacter(rawName));
@@ -1008,7 +1054,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
         if (direction === -1) el.classList.add('flip');
         const speed = 42 + Math.random() * 26, startX = direction === 1 ? -110 : ((window.innerWidth || 1920) + 40);
         entry = {
-          key, name: rawName, el, bubble, nameplate, sprite, charKey,
+          key, name: rawName, el, bubble, nameplate, sprite, charKey, isDemo: Boolean(isDemoFlag),
           x: startX, y: 10, direction, speed,
           lockUntil: 0, frozenX: null, zoomiesUntil: 0, zoomieTargetX: startX, zoomieNextSwitch: 0,
           bubbleTimer: null, actionTimer: null, lastActive: Date.now()
@@ -1016,6 +1062,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
         avatarsByUser.set(key, entry);
       } else {
         entry.name = rawName; entry.nameplate.textContent = rawName;
+        if (!isDemoFlag) entry.isDemo = false;
         if (forcedChar && CHARACTER_IMAGES[forcedChar]) {
           entry.charKey = forcedChar; entry.el.classList.remove(...CHAR_CLASSES); entry.el.classList.add('char-' + forcedChar);
           entry.sprite.innerHTML = renderSprite(forcedChar);
@@ -1079,7 +1126,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     }
 
     function triggerBossAttack(source, targetUser) {
-      if (!bossActive) dropRatKingBoss();
+      if (!bossActive) dropRatKingBoss(false);
       const attacker = resolveSingleTarget(source, targetUser), attackerName = getAvatarName(attacker);
       clearEntryAction(attacker);
       const width = window.innerWidth || 1920, spriteW = 78 * overlayConfig.avatarScale, bossW = spriteW * 3;
@@ -1361,7 +1408,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     function handleTrigger(action, source, targetUser, data) {
       const a = String(action || '').toLowerCase();
       if (a.startsWith('spawn_')) { const ch = a.replace('spawn_', ''), entry = resolveSingleTarget(source, targetUser); spawnOrUpdateAvatar(getAvatarName(entry), ch.toUpperCase() + ' joined!', ch); showActionBanner(ch.toUpperCase() + ' SPAWNED', source || 'trigger'); return; }
-      if (a === 'boss_ratking' || a === 'boss_start') return dropRatKingBoss();
+      if (a === 'boss_ratking' || a === 'boss_start') return dropRatKingBoss(false);
       if (a === 'boss_attack') return triggerBossAttack(source, targetUser);
       if (a === 'boss_end') return endRatKingBoss('BOSS ENDED');
       if (GROUP_ACTIONS.has(a)) return triggerGroupAction(a, source);
@@ -1392,7 +1439,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       }
 
       for (const [key, entry] of avatarsByUser.entries()) {
-        if (overlayConfig.idleTimeoutMs > 0 && (wallNow - entry.lastActive > overlayConfig.idleTimeoutMs)) {
+        if (!entry.isDemo && overlayConfig.idleTimeoutMs > 0 && (wallNow - entry.lastActive > overlayConfig.idleTimeoutMs)) {
           clearEntryAction(entry); entry.el.remove(); avatarsByUser.delete(key);
           if (lastActiveUserKey === key) lastActiveUserKey = null; continue;
         }
@@ -1424,8 +1471,8 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       ws.onmessage = (evt) => {
         try {
           const pkt = JSON.parse(evt.data);
-          if (pkt.type === 'settings') applyOverlaySettings(pkt.settings);
-          else if (pkt.type === 'chat') spawnOrUpdateAvatar(pkt.username, pkt.content);
+          if (pkt.type === 'settings') applyOverlaySettings(pkt.settings, pkt.clearTestAvatars);
+          else if (pkt.type === 'chat') spawnOrUpdateAvatar(pkt.username, pkt.content, null, false);
           else if (pkt.type === 'trigger') handleTrigger(pkt.action, pkt.source || 'trigger', pkt.targetUser, pkt.data);
         } catch {}
       };
@@ -1434,10 +1481,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     connect();
 
     if (new URLSearchParams(location.search).get('demo') === '1') {
-      spawnOrUpdateAvatar('Cat', 'Meow!', 'cat'); spawnOrUpdateAvatar('Plug', 'Powered up!', 'plug');
-      spawnOrUpdateAvatar('Bat', 'Flapping in!', 'bat'); spawnOrUpdateAvatar('Frank', 'Alive!', 'frank');
-      spawnOrUpdateAvatar('Doll', 'Pinned!', 'doll'); spawnOrUpdateAvatar('Reaper', 'Ready.', 'reaper');
-      dropRatKingBoss();
+      spawnDemoCast();
     }
   </script>
 </body>
@@ -1579,6 +1623,7 @@ function emitChatCommandTrigger(username, content) {
     const action = CHAT_COMMAND_TRIGGERS[firstWord];
     if (!action) return;
     const extra = action === 'action_fish' ? { fishLabel: FISH_NAMES[Math.floor(Math.random() * FISH_NAMES.length)] } : null;
+    console.log(`[CMD] ${username} -> ${firstWord} (${action}) -> ${clients.size} WS clients`);
     broadcast({ type: 'trigger', action, source: `chat:${username}`, targetUser: username, data: { username, command: firstWord, ...(extra || {}) }, ts: Date.now() });
     if (ACTION_CHAT_MESSAGES) postKickChatMessage(formatActionChatLine(action, `chat:${username}`, username, extra), 'bot').catch(() => {});
 }
@@ -1590,7 +1635,10 @@ function getBridgeStatus() {
     if (tokenRejected) return { text: 'Kick token expired (POST /token)', tone: 'err' };
     return { text: 'Reconnecting to Kick...', tone: 'warn' };
 }
-function isAuthorized(req) { return Boolean(BRIDGE_TOKEN_SECRET) && (req.headers.authorization || '') === `Bearer ${BRIDGE_TOKEN_SECRET}`; }
+function isAuthorized(req) {
+    if (!BRIDGE_TOKEN_SECRET) return true;
+    return (req.headers.authorization || '') === `Bearer ${BRIDGE_TOKEN_SECRET}`;
+}
 function readJsonBody(req, maxBytes = 16384) {
     return new Promise((resolve, reject) => {
         let size = 0; const chunks = [];
@@ -1607,8 +1655,16 @@ const server = http.createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
     if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
-    if (req.method === 'GET' && (urlPath === '/' || urlPath === '/dashboard')) { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(DASHBOARD_HTML); return; }
-    if (req.method === 'GET' && urlPath === '/overlay') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(OVERLAY_HTML); return; }
+    if (req.method === 'GET' && (urlPath === '/' || urlPath === '/dashboard')) {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(DASHBOARD_HTML);
+        return;
+    }
+    if (req.method === 'GET' && urlPath === '/overlay') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store, no-cache, must-revalidate' });
+        res.end(OVERLAY_HTML);
+        return;
+    }
     if (req.method === 'GET' && STATIC_IMAGES[urlPath]) {
         const asset = STATIC_IMAGES[urlPath];
         fs.readFile(path.join(__dirname, asset.file), (err, data) => {
@@ -1624,12 +1680,13 @@ const server = http.createServer(async (req, res) => {
         return;
     }
     if (req.method === 'POST' && urlPath === '/api/settings') {
-        if (BRIDGE_TOKEN_SECRET && !isAuthorized(req)) { res.writeHead(401); res.end(JSON.stringify({ error: 'Unauthorized' })); return; }
+        if (!isAuthorized(req)) { res.writeHead(401); res.end(JSON.stringify({ error: 'Unauthorized' })); return; }
         try {
             const body = await readJsonBody(req);
             if (typeof body?.avatarScale === 'number' && !Number.isNaN(body.avatarScale)) overlaySettings.avatarScale = Math.max(0.6, Math.min(2.2, body.avatarScale));
             if (typeof body?.idleTimeoutMs === 'number' && !Number.isNaN(body.idleTimeoutMs)) overlaySettings.idleTimeoutMs = Math.max(0, body.idleTimeoutMs);
-            broadcast({ type: 'settings', settings: overlaySettings, ts: Date.now() });
+            if (typeof body?.showTestAvatars === 'boolean') overlaySettings.showTestAvatars = body.showTestAvatars;
+            broadcast({ type: 'settings', settings: overlaySettings, clearTestAvatars: Boolean(body?.clearTestAvatars), ts: Date.now() });
             res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: true, settings: overlaySettings }));
         } catch (err) { res.writeHead(400); res.end(JSON.stringify({ error: err.message })); }
         return;
@@ -1738,11 +1795,18 @@ async function connectToKickChat(forceRefresh = false) {
                 continue;
             }
             if (msg.error?.code === 109) { tokenRejected = true; manualClose = true; try { kickWs.close(); } catch {} scheduleReconnect(15_000, true); return; }
-            const pub = msg.push?.pub?.data;
-            if (pub) {
-                const d = typeof (pub.data || pub) === 'string' ? (() => { try { return JSON.parse(pub.data || pub); } catch { return null; } })() : (pub.data || pub);
-                const username = d?.sender?.username || d?.user?.username, content = d?.content || d?.message;
-                if (username && content) { broadcast({ type: 'chat', username, content }); emitChatCommandTrigger(username, content); }
+            const pubData = msg.push?.pub?.data ?? msg.pub?.data;
+            if (pubData) {
+                let d = pubData;
+                if (typeof d === 'string') { try { d = JSON.parse(d); } catch { d = null; } }
+                if (d && typeof d.data === 'string') { try { d = JSON.parse(d.data); } catch {} }
+                const inner = d?.data && typeof d.data === 'object' ? d.data : d;
+                const username = inner?.sender?.username || inner?.sender?.slug || inner?.user?.username || d?.sender?.username;
+                const content = inner?.content ?? inner?.message ?? d?.content;
+                if (username && typeof content === 'string' && content.trim()) {
+                    broadcast({ type: 'chat', username, content: content.trim() });
+                    emitChatCommandTrigger(username, content.trim());
+                }
             }
         }
     });
