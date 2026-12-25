@@ -1,8 +1,10 @@
 /**
  * kick_bridge.js — Full Refreshed Kick Bridge & Choreographed Overlay
+ *   - 1920px edge-bouncing avatars (clamped spawn, walk, zoomies & resize)
+ *   - Boss-independent Avatar Walk Speed slider (0.25x–3.00x)
+ *   - Verbose Centrifugo & webhook logging ([CENTRIFUGO], [CHAT IN], [WEBHOOK])
  *   - Cache-Control: no-store on /overlay so OBS always loads the latest build
  *   - Dashboard Test Avatars toggle + Clear Test Avatars button (synced via WS)
- *   - Resilient Centrifugo & webhook chat parsing + [CMD] client-count logging
  *   - Default-ON Kick chat action announcements (ACTION_CHAT_MESSAGES=0 to disable)
  *   - Single bold nameplate above each avatar (no duplicates)
  *   - Hard-stop frozenX guard via lockAvatarAtX()
@@ -59,6 +61,7 @@ const KICK_COOKIE = (process.env.KICK_COOKIE || '').trim();
 
 let overlaySettings = {
     avatarScale: 1.0,
+    avatarSpeed: 1.0,
     idleTimeoutMs: 20 * 60 * 1000,
     showTestAvatars: false
 };
@@ -152,7 +155,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 10px var(--amber); flex-shrink: 0; }
     .dot.ok { background: var(--green); box-shadow: 0 0 10px var(--green); }
     .dot.err { background: var(--red); box-shadow: 0 0 10px var(--red); }
-    .controls-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; align-items: center; }
+    .controls-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; align-items: center; }
     .control-group { display: flex; flex-direction: column; gap: 6px; }
     .control-header { display: flex; justify-content: space-between; align-items: center; font-size: 0.82rem; font-weight: 700; }
     .control-val { color: var(--cyan); font-family: ui-monospace, SFMono-Regular, monospace; }
@@ -210,7 +213,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     <header class="topbar">
       <div class="brand">
         <h1>VoodooGirl // Kick Bridge</h1>
-        <span>No-Cache Overlay · Test Avatars Control · Live WS Trigger Logs · Rat King Counter</span>
+        <span>1920px Bounded · Boss-Independent Speed · Test Avatars Control · Live WS Logs</span>
       </div>
       <div class="auth-actions">
         <a href="/auth/login" class="btn btn-kick" id="connectKickBtn">Connect with Kick</a>
@@ -246,6 +249,13 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           <span class="control-val" id="avatarScaleVal">1.00x</span>
         </div>
         <input type="range" id="avatarScaleSlider" min="0.6" max="2.2" step="0.05" value="1.0" />
+      </div>
+      <div class="control-group">
+        <div class="control-header">
+          <label for="avatarSpeedSlider">Avatar Walk Speed (Normal Only)</label>
+          <span class="control-val" id="avatarSpeedVal">1.00x</span>
+        </div>
+        <input type="range" id="avatarSpeedSlider" min="0.25" max="3.0" step="0.05" value="1.0" />
       </div>
       <div class="control-group">
         <div class="control-header">
@@ -390,6 +400,8 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
 
     const scaleSlider = document.getElementById('avatarScaleSlider');
     const scaleVal = document.getElementById('avatarScaleVal');
+    const speedSlider = document.getElementById('avatarSpeedSlider');
+    const speedVal = document.getElementById('avatarSpeedVal');
     const timeoutSelect = document.getElementById('idleTimeoutSelect');
     const timeoutVal = document.getElementById('idleTimeoutVal');
     const testAvatarsVal = document.getElementById('testAvatarsVal');
@@ -406,8 +418,10 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     });
 
     const savedScale = Number(localStorage.getItem('overlay_avatar_scale') || '1');
+    const savedSpeed = Number(localStorage.getItem('overlay_avatar_speed') || '1');
     const savedTimeout = Number(localStorage.getItem('overlay_idle_timeout_ms') ?? String(20 * 60 * 1000));
     scaleSlider.value = String(savedScale);
+    speedSlider.value = String(savedSpeed);
     timeoutSelect.value = String(savedTimeout);
 
     function formatTimeoutLabel(ms) {
@@ -416,6 +430,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     }
     function syncControlLabels() {
       scaleVal.textContent = Number(scaleSlider.value).toFixed(2) + 'x';
+      speedVal.textContent = Number(speedSlider.value).toFixed(2) + 'x';
       timeoutVal.textContent = formatTimeoutLabel(timeoutSelect.value);
       testAvatarsVal.textContent = showTestAvatars ? 'ON' : 'OFF';
       toggleTestAvatarsBtn.textContent = showTestAvatars ? 'Turn OFF' : 'Turn ON';
@@ -433,8 +448,10 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
 
     async function pushOverlaySettings(quiet, extraPayload) {
       const avatarScale = Number(scaleSlider.value);
+      const avatarSpeed = Number(speedSlider.value);
       const idleTimeoutMs = Number(timeoutSelect.value);
       localStorage.setItem('overlay_avatar_scale', String(avatarScale));
+      localStorage.setItem('overlay_avatar_speed', String(avatarSpeed));
       localStorage.setItem('overlay_idle_timeout_ms', String(idleTimeoutMs));
       syncControlLabels();
       const secret = secretInput.value.trim();
@@ -442,7 +459,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         const res = await fetch('/api/settings', {
           method: 'POST',
           headers: Object.assign({ 'Content-Type': 'application/json' }, secret ? { Authorization: 'Bearer ' + secret } : {}),
-          body: JSON.stringify(Object.assign({ avatarScale, idleTimeoutMs, showTestAvatars }, extraPayload || {}))
+          body: JSON.stringify(Object.assign({ avatarScale, avatarSpeed, idleTimeoutMs, showTestAvatars }, extraPayload || {}))
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
@@ -458,6 +475,12 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       if (scaleDebounce) clearTimeout(scaleDebounce);
       scaleDebounce = setTimeout(() => pushOverlaySettings(true), 120);
     });
+    let speedDebounce = null;
+    speedSlider.addEventListener('input', () => {
+      syncControlLabels();
+      if (speedDebounce) clearTimeout(speedDebounce);
+      speedDebounce = setTimeout(() => pushOverlaySettings(true), 120);
+    });
     timeoutSelect.addEventListener('change', () => pushOverlaySettings(false));
     toggleTestAvatarsBtn.addEventListener('click', () => {
       showTestAvatars = !showTestAvatars;
@@ -468,7 +491,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       pushOverlaySettings(false, { clearTestAvatars: true });
     });
     document.getElementById('resetSettingsBtn').addEventListener('click', () => {
-      scaleSlider.value = '1'; timeoutSelect.value = String(20 * 60 * 1000); showTestAvatars = false;
+      scaleSlider.value = '1'; speedSlider.value = '1'; timeoutSelect.value = String(20 * 60 * 1000); showTestAvatars = false;
       pushOverlaySettings(false, { clearTestAvatars: true });
     });
 
@@ -500,6 +523,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         document.getElementById('kickStatus').textContent = data.status || 'Unknown';
         if (data.overlaySettings) {
           if (typeof data.overlaySettings.avatarScale === 'number') scaleSlider.value = String(data.overlaySettings.avatarScale);
+          if (typeof data.overlaySettings.avatarSpeed === 'number') speedSlider.value = String(data.overlaySettings.avatarSpeed);
           if (typeof data.overlaySettings.idleTimeoutMs === 'number') timeoutSelect.value = String(data.overlaySettings.idleTimeoutMs);
           if (typeof data.overlaySettings.showTestAvatars === 'boolean') showTestAvatars = data.overlaySettings.showTestAvatars;
           syncControlLabels();
@@ -723,7 +747,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     @keyframes shockwaveExpand { to { transform: translateX(-50%) scale(2.6); opacity: 0; } }
 
     /* Avatars (Bubble -> Single Bold Nameplate -> Sprite) */
-    .avatar { position: absolute; bottom: 10px; left: -140px; display: flex; flex-direction: column; align-items: center; gap: 4px; will-change: transform, left, bottom; }
+    .avatar { position: absolute; bottom: 10px; left: 24px; display: flex; flex-direction: column; align-items: center; gap: 4px; will-change: transform, left, bottom; }
     .bubble { order: 1; margin-bottom: 2px; max-width: 260px; padding: 5px 10px; border-radius: 10px; background: rgba(10, 13, 26, 0.92); border: 1px solid rgba(0, 240, 255, 0.75); color: #eef2ff; font-size: 0.75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .nameplate { order: 2; padding: 3px 11px; border-radius: 999px; background: rgba(6, 8, 16, 0.94); border: 1.5px solid rgba(0, 240, 255, 0.9); color: #ffffff; font-size: calc(0.88rem * var(--avatar-scale)); font-weight: 900; letter-spacing: 0.04em; text-shadow: 0 0 8px rgba(0, 240, 255, 0.65), 0 2px 4px #000; white-space: nowrap; }
     .sprite { order: 3; position: relative; width: calc(78px * var(--avatar-scale)); height: calc(78px * var(--avatar-scale)); display: flex; align-items: center; justify-content: center; filter: drop-shadow(0 0 10px rgba(0, 240, 255, 0.45)); animation: walkBob 0.52s ease-in-out infinite alternate; }
@@ -934,13 +958,38 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     const GROUP_ANIM_CLASSES = ['grp-ufo-abduct', 'grp-wave', 'grp-brawl', 'grp-dance', 'grp-jump', 'grp-freeze'];
     const GROUP_ACTIONS = new Set(['group_ufo', 'group_spotlight', 'group_brawl', 'group_mass_dance', 'group_conga', 'group_freeze']);
 
-    let overlayConfig = { avatarScale: 1.0, idleTimeoutMs: 20 * 60 * 1000, showTestAvatars: false };
+    let overlayConfig = { avatarScale: 1.0, avatarSpeed: 1.0, idleTimeoutMs: 20 * 60 * 1000, showTestAvatars: false };
     const avatarsByUser = new Map();
     let lastActiveUserKey = null, bannerTimer = null, bossBubbleTimer = null, fightTimer = null, calloutTimer = null;
     let freezeUntil = 0, spotlightTarget = null, spotlightUntil = 0, ufoBusy = false;
     let bossActive = false, bossIsDemo = false, bossHp = 500, bossHitCount = 0;
     const BOSS_MAX_HP = 500, BOSS_SPEED = 64, BOSS_COUNTER_EVERY = 3;
     let bossX = 900, bossDir = -1;
+
+    function getStageBounds() {
+      const stageWidth = Math.max(320, window.innerWidth || 1920);
+      const spriteW = 78 * overlayConfig.avatarScale;
+      const minX = 24;
+      const maxX = Math.max(minX + 40, stageWidth - spriteW - 24);
+      return { stageWidth, spriteW, minX, maxX };
+    }
+
+    function clampAllToBounds() {
+      const { stageWidth, minX, maxX } = getStageBounds();
+      for (const entry of avatarsByUser.values()) {
+        entry.x = Math.max(minX, Math.min(maxX, entry.x));
+        if (typeof entry.frozenX === 'number') {
+          entry.frozenX = Math.max(minX, Math.min(maxX, entry.frozenX));
+        }
+        entry.el.style.left = entry.x + 'px';
+      }
+      if (bossActive) {
+        const bossW = 78 * overlayConfig.avatarScale * 3;
+        bossX = Math.max(40, Math.min(stageWidth - bossW - 40, bossX));
+        bossWalker.style.left = bossX + 'px';
+      }
+    }
+    window.addEventListener('resize', clampAllToBounds);
 
     function spawnDemoCast() {
       spawnOrUpdateAvatar('Cat', 'Meow!', 'cat', true);
@@ -970,6 +1019,9 @@ const OVERLAY_HTML = `<!DOCTYPE html>
           overlayConfig.avatarScale = Math.max(0.6, Math.min(2.2, next.avatarScale));
           document.documentElement.style.setProperty('--avatar-scale', String(overlayConfig.avatarScale));
         }
+        if (typeof next.avatarSpeed === 'number' && !Number.isNaN(next.avatarSpeed)) {
+          overlayConfig.avatarSpeed = Math.max(0.25, Math.min(3.0, next.avatarSpeed));
+        }
         if (typeof next.idleTimeoutMs === 'number' && !Number.isNaN(next.idleTimeoutMs)) {
           overlayConfig.idleTimeoutMs = Math.max(0, next.idleTimeoutMs);
         }
@@ -980,6 +1032,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
         }
       }
       if (clearTest) clearDemoAvatars();
+      clampAllToBounds();
     }
 
     function showActionBanner(action, source) {
@@ -1032,11 +1085,11 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     }
 
     function lockAvatarAtX(entry, durationMs) {
-      const spriteW = 78 * overlayConfig.avatarScale, width = window.innerWidth || 1920;
-      const parkedX = Math.max(60, Math.min(width - spriteW - 60, entry.x));
+      const { stageWidth, spriteW, minX, maxX } = getStageBounds();
+      const parkedX = Math.max(minX, Math.min(maxX, entry.x));
       entry.x = parkedX; entry.frozenX = parkedX; entry.lockUntil = performance.now() + durationMs;
       entry.el.style.transition = 'none'; entry.el.style.left = parkedX + 'px';
-      return { parkedX, spriteW, width };
+      return { parkedX, spriteW, width: stageWidth };
     }
 
     function spawnOrUpdateAvatar(username, text, forcedChar, isDemoFlag) {
@@ -1052,7 +1105,10 @@ const OVERLAY_HTML = `<!DOCTYPE html>
         el.appendChild(bubble); el.appendChild(nameplate); el.appendChild(sprite); lane.appendChild(el);
         const direction = Math.random() < 0.5 ? 1 : -1;
         if (direction === -1) el.classList.add('flip');
-        const speed = 42 + Math.random() * 26, startX = direction === 1 ? -110 : ((window.innerWidth || 1920) + 40);
+        const { minX, maxX } = getStageBounds();
+        const speed = 42 + Math.random() * 26;
+        const startX = minX + Math.random() * (maxX - minX);
+        el.style.left = startX + 'px';
         entry = {
           key, name: rawName, el, bubble, nameplate, sprite, charKey, isDemo: Boolean(isDemoFlag),
           x: startX, y: 10, direction, speed,
@@ -1092,7 +1148,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
 
     function triggerBossCounterAttack(fallbackTarget) {
       if (!bossActive) return;
-      const width = window.innerWidth || 1920, spriteW = 78 * overlayConfig.avatarScale, bossW = spriteW * 3;
+      const { spriteW, minX, maxX } = getStageBounds(), bossW = spriteW * 3;
       const bossCenter = bossX + bossW * 0.5;
       let victim = fallbackTarget || null, bestDist = Infinity;
       for (const e of avatarsByUser.values()) {
@@ -1103,7 +1159,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       clearEntryAction(victim);
       const victimName = getAvatarName(victim), startX = victim.x;
       const pushDir = (startX + spriteW * 0.5) < bossCenter ? -1 : 1;
-      const knockX = Math.max(40, Math.min(width - spriteW - 40, startX + pushDir * (220 * overlayConfig.avatarScale)));
+      const knockX = Math.max(minX, Math.min(maxX, startX + pushDir * (220 * overlayConfig.avatarScale)));
       victim.frozenX = startX; victim.lockUntil = performance.now() + 3200;
       sayBossCatchphrase('MY TURN!! 🐀💥');
       bossWalker.classList.remove('attacking', 'hit'); void bossWalker.offsetWidth; bossWalker.classList.add('attacking');
@@ -1129,12 +1185,12 @@ const OVERLAY_HTML = `<!DOCTYPE html>
       if (!bossActive) dropRatKingBoss(false);
       const attacker = resolveSingleTarget(source, targetUser), attackerName = getAvatarName(attacker);
       clearEntryAction(attacker);
-      const width = window.innerWidth || 1920, spriteW = 78 * overlayConfig.avatarScale, bossW = spriteW * 3;
-      const returnX = Math.max(40, Math.min(width - spriteW - 40, attacker.x));
+      const { spriteW, minX, maxX } = getStageBounds(), bossW = spriteW * 3;
+      const returnX = Math.max(minX, Math.min(maxX, attacker.x));
       const bossCenter = bossX + bossW * 0.5;
       const hitX = bossCenter < (returnX + spriteW * 0.5)
-        ? Math.max(20, Math.min(width - spriteW - 20, bossX + bossW - 24))
-        : Math.max(20, Math.min(width - spriteW - 20, bossX - spriteW + 24));
+        ? Math.max(minX, Math.min(maxX, bossX + bossW - 24))
+        : Math.max(minX, Math.min(maxX, bossX - spriteW + 24));
 
       attacker.lockUntil = performance.now() + 2200; attacker.frozenX = hitX;
       attacker.el.classList.add('attacking-boss'); attacker.el.classList.toggle('flip', hitX < returnX);
@@ -1170,12 +1226,13 @@ const OVERLAY_HTML = `<!DOCTYPE html>
 
     function triggerCartoonFight(source, targetUser) {
       const [a, b] = pickPair(source, targetUser); clearEntryAction(a); clearEntryAction(b);
-      const width = window.innerWidth || 1920, spriteW = 78 * overlayConfig.avatarScale;
-      const centerX = Math.max(160, Math.min(width - 160, (a.x + b.x) / 2 || width * 0.5));
+      const { stageWidth, spriteW, minX, maxX } = getStageBounds();
+      const centerX = Math.max(160, Math.min(stageWidth - 160, (a.x + b.x) / 2 || stageWidth * 0.5));
       if (fightTimer) clearTimeout(fightTimer); if (calloutTimer) clearInterval(calloutTimer);
       a.lockUntil = b.lockUntil = performance.now() + 4600;
       a.el.style.transition = b.el.style.transition = 'left 0.45s cubic-bezier(0.22, 1, 0.36, 1)';
-      a.x = a.frozenX = centerX - spriteW * 0.72; b.x = b.frozenX = centerX + spriteW * 0.05;
+      a.x = a.frozenX = Math.max(minX, Math.min(maxX, centerX - spriteW * 0.72));
+      b.x = b.frozenX = Math.max(minX, Math.min(maxX, centerX + spriteW * 0.05));
       a.el.style.left = a.x + 'px'; b.el.style.left = b.x + 'px';
       a.el.classList.toggle('flip', false); b.el.classList.toggle('flip', true);
       a.bubble.textContent = 'Run those hands!'; b.bubble.textContent = 'Come get it!'; a.bubble.style.display = b.bubble.style.display = 'block';
@@ -1216,8 +1273,9 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     function triggerCarpetScoot(source, targetUser) {
       const entry = resolveSingleTarget(source, targetUser); clearEntryAction(entry);
       const { parkedX, spriteW, width } = lockAvatarAtX(entry, 10000);
+      const { minX, maxX } = getStageBounds();
       const dir = entry.direction >= 0 ? 1 : -1; entry.el.classList.toggle('flip', dir === -1);
-      const endX = Math.max(40, Math.min(width - spriteW - 40, parkedX + dir * Math.min(340, Math.max(180, width * 0.22))));
+      const endX = Math.max(minX, Math.min(maxX, parkedX + dir * Math.min(340, Math.max(180, width * 0.22))));
       const trail = document.createElement('div'); trail.className = 'scoot-trail'; trail.style.left = (parkedX + spriteW * 0.5) + 'px'; trail.style.width = '0px'; lane.appendChild(trail);
       entry.el.classList.add('scoot-sit'); entry.bubble.textContent = '*sits down suspiciously*'; entry.bubble.style.display = 'block';
       showActionBanner('CARPET SCOOT (10s): ' + getAvatarName(entry), source || 'scoot');
@@ -1428,14 +1486,17 @@ const OVERLAY_HTML = `<!DOCTYPE html>
     let lastFrame = performance.now();
     function tick(now) {
       const dt = Math.min(0.1, (now - lastFrame) / 1000); lastFrame = now;
-      const width = window.innerWidth || 1920, wallNow = Date.now(), frozen = wallNow < freezeUntil;
+      const { stageWidth, spriteW, minX, maxX } = getStageBounds();
+      const wallNow = Date.now(), frozen = wallNow < freezeUntil;
 
+      // Boss keeps its own steady default speed (independent of Avatar Walk Speed slider)
       if (bossActive && !frozen) {
-        const bossW = 78 * overlayConfig.avatarScale * 3;
+        const bossW = spriteW * 3;
         bossX += bossDir * BOSS_SPEED * dt;
         if (bossX < 40) { bossX = 40; bossDir = 1; }
-        if (bossX > width - bossW - 40) { bossX = width - bossW - 40; bossDir = -1; }
-        bossWalker.style.left = bossX + 'px'; bossWalker.classList.toggle('flip', bossDir === 1);
+        if (bossX > stageWidth - bossW - 40) { bossX = stageWidth - bossW - 40; bossDir = -1; }
+        bossWalker.style.left = bossX + 'px';
+        bossWalker.classList.toggle('flip', bossDir === 1);
       }
 
       for (const [key, entry] of avatarsByUser.entries()) {
@@ -1444,18 +1505,33 @@ const OVERLAY_HTML = `<!DOCTYPE html>
           if (lastActiveUserKey === key) lastActiveUserKey = null; continue;
         }
         if (frozen || entry.lockUntil > now) {
-          if (typeof entry.frozenX === 'number') { entry.x = entry.frozenX; entry.el.style.left = entry.x + 'px'; }
+          if (typeof entry.frozenX === 'number') {
+            entry.x = Math.max(minX, Math.min(maxX, entry.frozenX));
+            entry.el.style.left = entry.x + 'px';
+          }
           continue;
         }
         entry.frozenX = null;
         if (entry.zoomiesUntil > now) {
-          if (now >= entry.zoomieNextSwitch) { entry.zoomieTargetX = 40 + Math.random() * Math.max(120, width - 180); entry.zoomieNextSwitch = now + 220 + Math.random() * 200; }
+          if (now >= entry.zoomieNextSwitch) {
+            entry.zoomieTargetX = minX + Math.random() * (maxX - minX);
+            entry.zoomieNextSwitch = now + 220 + Math.random() * 200;
+          }
           const dx = entry.zoomieTargetX - entry.x;
-          entry.x += dx * Math.min(1, dt * 8.5); entry.el.classList.toggle('flip', dx < 0); entry.el.style.left = entry.x + 'px';
+          entry.x = Math.max(minX, Math.min(maxX, entry.x + dx * Math.min(1, dt * 8.5)));
+          entry.el.classList.toggle('flip', dx < 0);
+          entry.el.style.left = entry.x + 'px';
         } else {
-          entry.x += entry.direction * entry.speed * dt;
-          if (entry.direction === 1 && entry.x > width + 120) entry.x = -120;
-          if (entry.direction === -1 && entry.x < -140) entry.x = width + 120;
+          entry.x += entry.direction * entry.speed * overlayConfig.avatarSpeed * dt;
+          if (entry.x >= maxX) {
+            entry.x = maxX;
+            entry.direction = -1;
+            entry.el.classList.add('flip');
+          } else if (entry.x <= minX) {
+            entry.x = minX;
+            entry.direction = 1;
+            entry.el.classList.remove('flip');
+          }
           entry.el.style.left = entry.x + 'px';
         }
       }
@@ -1524,8 +1600,21 @@ async function fetchKickUserProfile(accessToken) {
 }
 async function subscribeKickChatWebhook() {
     const accessToken = await getValidKickAccessToken();
-    if (!accessToken || !broadcasterUserId) return;
-    try { await fetch('https://api.kick.com/public/v1/events/subscriptions', { method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ broadcaster_user_id: broadcasterUserId, events: [{ name: 'chat.message.sent', version: 1 }], method: 'webhook' }) }); } catch {}
+    if (!accessToken || !broadcasterUserId) {
+        console.warn('[WEBHOOK] Skipped subscribe: missing accessToken or broadcasterUserId');
+        return;
+    }
+    try {
+        const res = await fetch('https://api.kick.com/public/v1/events/subscriptions', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ broadcaster_user_id: broadcasterUserId, events: [{ name: 'chat.message.sent', version: 1 }], method: 'webhook' })
+        });
+        const text = await res.text();
+        console.log(`[WEBHOOK] Subscribe HTTP ${res.status}:`, text.slice(0, 300));
+    } catch (err) {
+        console.error('[WEBHOOK] Subscribe error:', err.message);
+    }
 }
 async function exchangeOAuthToken(paramsObj) {
     const res = await fetch('https://id.kick.com/oauth/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(paramsObj).toString() });
@@ -1684,6 +1773,7 @@ const server = http.createServer(async (req, res) => {
         try {
             const body = await readJsonBody(req);
             if (typeof body?.avatarScale === 'number' && !Number.isNaN(body.avatarScale)) overlaySettings.avatarScale = Math.max(0.6, Math.min(2.2, body.avatarScale));
+            if (typeof body?.avatarSpeed === 'number' && !Number.isNaN(body.avatarSpeed)) overlaySettings.avatarSpeed = Math.max(0.25, Math.min(3.0, body.avatarSpeed));
             if (typeof body?.idleTimeoutMs === 'number' && !Number.isNaN(body.idleTimeoutMs)) overlaySettings.idleTimeoutMs = Math.max(0, body.idleTimeoutMs);
             if (typeof body?.showTestAvatars === 'boolean') overlaySettings.showTestAvatars = body.showTestAvatars;
             broadcast({ type: 'settings', settings: overlaySettings, clearTestAvatars: Boolean(body?.clearTestAvatars), ts: Date.now() });
@@ -1716,6 +1806,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && urlPath === '/webhook/kick') {
         try {
             const eventType = String(req.headers['kick-event-type'] || '').toLowerCase(), body = await readJsonBody(req, 65536);
+            console.log('[WEBHOOK]', eventType || 'unknown', JSON.stringify(body).slice(0, 300));
             if (eventType === 'chat.message.sent' || (!eventType && body?.content && body?.sender)) {
                 const username = body?.sender?.username || body?.sender?.slug || body?.sender?.name || 'viewer', content = String(body?.content || '').trim();
                 if (content) { broadcast({ type: 'chat', username, content, source: 'webhook' }); emitChatCommandTrigger(username, content); }
@@ -1790,13 +1881,27 @@ async function connectToKickChat(forceRefresh = false) {
             if (Object.keys(msg).length === 0) { if (kickWs?.readyState === WebSocket.OPEN) kickWs.send('{}'); continue; }
             if (msg.connect) {
                 tokenRejected = false;
-                for (const ch of [`chatroom_${chatroomId}`, `channel_${broadcasterUserId}`, `channel.${broadcasterUserId}`, `chatrooms.${chatroomId}.v2`]) kickWs.send(JSON.stringify({ subscribe: { channel: ch, flag: 1 }, id: cmdId++ }));
+                console.log(`[CENTRIFUGO] Connected! Subscribing to chatroom_${chatroomId}, channel_${broadcasterUserId}, chatrooms.${chatroomId}.v2`);
+                for (const ch of [`chatroom_${chatroomId}`, `channel_${broadcasterUserId}`, `channel.${broadcasterUserId}`, `chatrooms.${chatroomId}.v2`]) {
+                    kickWs.send(JSON.stringify({ subscribe: { channel: ch, flag: 1 }, id: cmdId++ }));
+                }
                 broadcast({ type: 'status', text: `Connected (#${channelName})`, tone: 'ok', log: `Listening to Kick chat (#${channelName})` });
                 continue;
             }
-            if (msg.error?.code === 109) { tokenRejected = true; manualClose = true; try { kickWs.close(); } catch {} scheduleReconnect(15_000, true); return; }
+            if (msg.error) {
+                console.error('[CENTRIFUGO ERROR]', JSON.stringify(msg.error));
+                if (msg.error.code === 109) {
+                    tokenRejected = true; manualClose = true; try { kickWs.close(); } catch {} scheduleReconnect(15_000, true); return;
+                }
+                continue;
+            }
+            if (msg.subscribe) {
+                console.log('[CENTRIFUGO SUB OK]', JSON.stringify(msg.subscribe));
+                continue;
+            }
             const pubData = msg.push?.pub?.data ?? msg.pub?.data;
             if (pubData) {
+                console.log('[CENTRIFUGO PUSH]', JSON.stringify(pubData).slice(0, 300));
                 let d = pubData;
                 if (typeof d === 'string') { try { d = JSON.parse(d); } catch { d = null; } }
                 if (d && typeof d.data === 'string') { try { d = JSON.parse(d.data); } catch {} }
@@ -1804,6 +1909,7 @@ async function connectToKickChat(forceRefresh = false) {
                 const username = inner?.sender?.username || inner?.sender?.slug || inner?.user?.username || d?.sender?.username;
                 const content = inner?.content ?? inner?.message ?? d?.content;
                 if (username && typeof content === 'string' && content.trim()) {
+                    console.log(`[CHAT IN] ${username}: ${content.trim()}`);
                     broadcast({ type: 'chat', username, content: content.trim() });
                     emitChatCommandTrigger(username, content.trim());
                 }
